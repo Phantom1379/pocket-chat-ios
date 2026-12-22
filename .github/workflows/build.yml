@@ -1,0 +1,76 @@
+name: Build IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          brew install xcodegen cmake || true
+
+      - name: Fetch llama.cpp
+        run: |
+          git clone --depth 1 --branch v1.2.0 https://github.com/ggml-org/llama.cpp thirdparty/llama.cpp
+
+      - name: Build llama.cpp for iOS
+        run: |
+          cd thirdparty/llama.cpp
+          cmake -B build-ios \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DGGML_METAL=OFF \
+            -DLLAMA_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_SERVER=OFF \
+            -DLLAMA_CURL=OFF
+          cmake --build build-ios --config Release -j$(sysctl -n hw.ncpu)
+
+      - name: Write link settings
+        run: |
+          LIBS=$(find thirdparty/llama.cpp/build-ios -name 'lib*.a' | sed 's#^#"$(PROJECT_DIR)/#; s#$#"#' | tr '\n' ' ')
+          printf 'OTHER_LDFLAGS = %s -lc++\n' "$LIBS" > ios-libs.xcconfig
+          cat ios-libs.xcconfig
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build app (unsigned)
+        run: |
+          xcodebuild -project PocketChat.xcodeproj -scheme PocketChat \
+            -configuration Release -sdk iphoneos -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            -allowProvisioningUpdates build | tail -40
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/PocketChat.app Payload/
+          zip -qry PocketChat.ipa Payload
+          ls -la PocketChat.ipa
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PocketChat-unsigned-ipa
+          path: PocketChat.ipa
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${GITHUB_RUN_NUMBER}" PocketChat.ipa \
+            --title "Unsigned IPA · build ${GITHUB_RUN_NUMBER}" \
+            --notes "Unsigned IPA. Sign it with your own method (e.g. free Apple ID sideloading)."
