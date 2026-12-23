@@ -1,4 +1,5 @@
 name: Build IPA
+# 23 Dec 19:10: retry, run 32 queued out on macOS arm64 runner capacity (no step ran).
 # 23 Dec 18:50: retry, run 31 queued out on macOS arm64 runner capacity (no step ran).
 # 23 Dec 18:30: run 30 failed in the llama.cpp iOS cmake step. That step had no error
 # annotations and the debug-log release step failed (no contents:write permission), so
