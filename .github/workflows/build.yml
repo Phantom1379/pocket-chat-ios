@@ -3,6 +3,11 @@ name: Build IPA
 # Changes: switch to the Xcode generator (same recipe llama.cpp's own iOS CI uses),
 # make tool installs fail loudly instead of '|| true', build the log to a file,
 # and on llama-build failure open an issue with the log tail so the error is readable.
+# 23 Dec 00:13 GMT: run 51201136441 failed in the llama.cpp build step (exit 65) AND the
+# log-tail issue step also failed (exit 1), so the compiler error stayed unreadable.
+# Changes: capture the cmake configure stage into llama-build.log too, and on failure
+# commit the log tail to the repo as ci-debug-log.txt instead of opening an issue.
+# Commits whose message starts [ci-debug] skip the build job, so this cannot loop.
 
 on:
   push:
@@ -11,11 +16,11 @@ on:
 
 permissions:
   contents: write
-  issues: write
 
 jobs:
   build:
     runs-on: macos-15
+    if: ${{ !contains(github.event.head_commit.message, '[ci-debug]') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -44,18 +49,23 @@ jobs:
             -DLLAMA_BUILD_TESTS=OFF \
             -DLLAMA_BUILD_SERVER=OFF \
             -DLLAMA_BUILD_TOOLS=OFF \
-            -DLLAMA_CURL=OFF
-          cmake --build build-ios --config Release -j$(sysctl -n hw.ncpu) -- CODE_SIGNING_ALLOWED=NO 2>&1 | tee ../../llama-build.log
+            -DLLAMA_CURL=OFF \
+            2>&1 | tee ../../llama-build.log
+          cmake --build build-ios --config Release -j$(sysctl -n hw.ncpu) -- CODE_SIGNING_ALLOWED=NO 2>&1 | tee -a ../../llama-build.log
 
       - name: Save build log on failure
         if: failure() && steps.build_llama.conclusion == 'failure'
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          tail -n 250 llama-build.log > /tmp/llama-log-tail.md
-          gh issue create \
-            --title "CI debug: llama.cpp build log tail (run $GITHUB_RUN_ID)" \
-            --body-file /tmp/llama-log-tail.md
+          if [ -f llama-build.log ]; then
+            tail -n 300 llama-build.log > ci-debug-log.txt
+          else
+            echo "llama-build.log was not produced; the configure stage failed before tee ran." > ci-debug-log.txt
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ci-debug-log.txt
+          git commit -m "[ci-debug] llama.cpp build log tail from run $GITHUB_RUN_ID"
+          git push
 
       - name: Write link settings
         run: |
