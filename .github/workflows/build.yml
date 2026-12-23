@@ -1,4 +1,5 @@
 name: Build IPA
+# 23 Dec 20:30: retry, run 36 queued out on macOS arm64 runner capacity (no step ran).
 # 23 Dec 20:10: run 34 got a real step further: the llama.cpp iOS cmake build SUCCEEDED,
 # but 'Write iOS libs config' failed. The step searched only build/src and build/ggml/src
 # for libllama.a / libggml*.a; llama.cpp v1.2.0 redirects static library outputs (the .a
