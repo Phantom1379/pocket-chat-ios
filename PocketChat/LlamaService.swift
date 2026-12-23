@@ -4,10 +4,11 @@ final class LlamaService {
     private var model: OpaquePointer?
     private var ctx: OpaquePointer?
     private(set) var loadedPath: String?
+    private var backendReady = false
 
     func load(path: String, context: Int32 = 4096) throws {
         unload()
-        llama_backend_init()
+        if !backendReady { llama_backend_init(); backendReady = true }
         var mp = llama_model_default_params()
         mp.n_gpu_layers = 0
         guard let m = llama_model_load_from_file(path, mp) else { throw AppError.loadFailed }
@@ -17,12 +18,14 @@ final class LlamaService {
         let cores = Int32(ProcessInfo.processInfo.activeProcessorCount)
         cp.n_threads = max(2, cores - 2)
         cp.n_threads_batch = cp.n_threads
-        guard let c = llama_init_from_model(m, cp) else {
-            llama_model_free(m)
-            throw AppError.loadFailed
+        var c = llama_init_from_model(m, cp)
+        if c == nil, cp.n_ctx > 2048 {
+            cp.n_ctx = 2048
+            c = llama_init_from_model(m, cp)
         }
+        guard let loaded = c else { llama_model_free(m); throw AppError.loadFailed }
         model = m
-        ctx = c
+        ctx = loaded
         loadedPath = path
     }
 
@@ -44,12 +47,33 @@ final class LlamaService {
         return p
     }
 
+    private func tokenCount(_ vocab: OpaquePointer?, _ text: String) -> Int {
+        let byteCount = Int32(text.utf8CString.count)
+        let required = -llama_tokenize(vocab, text, byteCount, nil, 0, true, true)
+        return required > 0 ? Int(required) : Int.max
+    }
+
     func complete(messages: [(String, String)], template: String, temperature: Float,
                   maxTokens: Int = 512, isCancelled: @escaping () -> Bool = { false },
                   onDelta: @escaping (String) -> Void) throws -> String {
         guard let m = model, let c = ctx else { throw AppError.notLoaded }
-        let text = prompt(for: messages, template: template)
+        // Fresh memory for every reply: without this, the previous turn's context
+        // leaks into the next answer and replies go wrong after the first message.
+        if let mem = llama_get_memory(c) { llama_memory_clear(mem, true) }
+
         let vocab = llama_model_get_vocab(m)
+        let budget = Int(llama_n_ctx(c))
+        let cap = min(maxTokens, max(64, budget / 4))
+
+        var msgs = messages
+        // Trim old turns (never the system prompt) until prompt + reply fit the context.
+        while msgs.count > 2,
+              tokenCount(vocab, prompt(for: msgs, template: template)) + cap + 8 > budget,
+              let drop = msgs.firstIndex(where: { $0.0 != "system" }) {
+            msgs.remove(at: drop)
+        }
+
+        let text = prompt(for: msgs, template: template)
         let byteCount = Int32(text.utf8CString.count)
         let required = -llama_tokenize(vocab, text, byteCount, nil, 0, true, true)
         guard required > 0 else { throw AppError.tokenizeFailed }
@@ -79,17 +103,27 @@ final class LlamaService {
             let tok = llama_sampler_sample(smpl, c, -1)
             if llama_vocab_is_eog(vocab, tok) { break }
             var buf = [CChar](repeating: 0, count: 512)
-            let n = llama_token_to_piece(vocab, tok, &buf, 512, 0, true)
+            var n = llama_token_to_piece(vocab, tok, &buf, 512, 0, true)
+            if n < 0 {
+                let need = -Int(n)
+                buf = [CChar](repeating: 0, count: need)
+                n = llama_token_to_piece(vocab, tok, &buf, Int32(need), 0, true)
+            }
             if n > 0 {
                 let bytes = buf.prefix(Int(n)).map { UInt8(bitPattern: $0) }
                 out += String(decoding: bytes, as: UTF8.self)
+                var stopped = false
                 for s in stops {
                     if let r = out.range(of: s) {
                         out = String(out[..<r.lowerBound])
-                        llama_sampler_free(smpl)
-                        onDelta(out)
-                        return out
+                        stopped = true
+                        break
                     }
+                }
+                if stopped {
+                    llama_sampler_free(smpl)
+                    onDelta(out)
+                    return out
                 }
                 onDelta(out)
             }
