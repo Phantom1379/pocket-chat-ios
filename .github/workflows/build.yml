@@ -1,4 +1,6 @@
 name: Build IPA
+# 23 Dec 13:24: previous run was cancelled by GitHub ('job not acquired by hosted runner',
+# macOS arm64 capacity constraints) before any step ran. Retrying on the same config.
 
 on:
   push:
