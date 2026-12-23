@@ -21,8 +21,12 @@ final class ChatStore: ObservableObject {
     @Published var syncNote = ""
     @Published var loadingModel = false
     @Published var iCloudLinked = false
+    @Published var drawingImage = false
+    @Published var imageProgressText = ""
+    @Published var imageChatID: String?
 
     let llama = LlamaService()
+    let imageGen = ImageGenService()
     private var genTask: Task<Void, Never>?
     private var currentID: String?
     private var deletedIDs: Set<String> = []
@@ -33,6 +37,35 @@ final class ChatStore: ObservableObject {
     var documentsURL: URL { fm.urls(for: .documentDirectory, in: .userDomainMask)[0] }
     var localFile: URL { documentsURL.appendingPathComponent("chats.json") }
     var personasFile: URL { documentsURL.appendingPathComponent("characters.json") }
+
+    // Where drawn images are saved (and reloaded from on the other phone).
+    static func resolveImageDir(fm: FileManager = .default) -> URL {
+        var stale = false
+        if let data = UserDefaults.standard.data(forKey: "icloud.folder.bookmark"),
+           let folder = try? URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) {
+            folder.startAccessingSecurityScopedResource()
+            let base = folder.appendingPathComponent("images", isDirectory: true)
+            try? fm.createDirectory(at: base, withIntermediateDirectories: true)
+            return base
+        }
+        let base = fm.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("images", isDirectory: true)
+        try? fm.createDirectory(at: base, withIntermediateDirectories: true)
+        return base
+    }
+
+    func imageStoreDir() -> URL { Self.resolveImageDir() }
+
+    // The Core ML image model folder, same policy as the text models.
+    func imageModelFolder() -> URL {
+        if let folder = bookmarkFolder() {
+            let dir = folder.appendingPathComponent("models/sd15-coreml", isDirectory: true)
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            return dir
+        }
+        let dir = documentsURL.appendingPathComponent("sd15-coreml", isDirectory: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
 
     // Models live in the linked iCloud Drive folder when there is one, so iOS can
     // free phone space and re-download on demand; Documents is the fallback.
@@ -209,6 +242,102 @@ final class ChatStore: ObservableObject {
         }
     }
 
+    // MARK: image generation
+    private func decideImageRoute() -> ChatMode {
+        switch settings.imageMode {
+        case .offline: return .offline
+        case .online: return .online
+        case .auto:
+            if imageGen.loadedFolder != nil { return .offline }
+            return .online
+        }
+    }
+
+    func sendImage(chatID: String) {
+        guard let chat = chat(byID: chatID), !drawingImage, !streaming, genTask == nil else { return }
+        drawingImage = true
+        imageChatID = chatID
+        imageProgressText = "Writing the scene\u{2026}"
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                // 1. Turn the chat scene into an image prompt (character and recent
+                //    messages feed the writer so the picture follows the scenario).
+                var promptMsgs: [(String, String)] = [("system", "You are a prompt writer for an image generator. From the conversation and the character, write ONE detailed English image prompt describing the current scene: subject, look, clothing, setting, lighting, mood, art style. The image must match the character and scenario exactly. Reply with the prompt only.")]
+                if let p = self.persona(byID: chat.characterID) {
+                    promptMsgs[0].1 += " The character is \(p.name): \(p.about) Personality: \(p.personality)"
+                }
+                for m in chat.messages.suffix(6) { promptMsgs.append((m.role, m.content)) }
+
+                var scenePrompt = ""
+                if self.llama.loadedPath != nil {
+                    let template = MODEL_CATALOG.first { $0.file == self.settings.loadedModelFile }?.template ?? "chatml"
+                    let msgs = promptMsgs
+                    scenePrompt = try await Task.detached(priority: .userInitiated) {
+                        try self.llama.complete(messages: msgs, template: template, temperature: 0.8, maxTokens: 160)
+                    }.value
+                } else if !self.settings.onlineKey.isEmpty {
+                    scenePrompt = try await self.completeOnline(promptMsgs)
+                } else {
+                    scenePrompt = chat.messages.suffix(4).map { $0.content }.joined(separator: ". ")
+                }
+                scenePrompt = scenePrompt
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "\"") )
+                if scenePrompt.count > 900 { scenePrompt = String(scenePrompt.prefix(900)) }
+
+                await MainActor.run { self.imageProgressText = "Drawing\u{2026}" }
+
+                // 2. Draw it, on-device or through the online engine
+                var image: UIImage
+                if self.decideImageRoute() == .offline {
+                    let folder = self.imageModelFolder()
+                    guard FileManager.default.fileExists(atPath: folder.appendingPathComponent("TextEncoder.mlmodelc").path) else {
+                        throw AppError.noModel
+                    }
+                    await MainActor.run { self.imageProgressText = "Loading the image engine\u{2026}" }
+                    _ = try await Task.detached { try self.imageGen.load(folder: folder) }.value
+                    await MainActor.run { self.imageProgressText = "Drawing\u{2026}" }
+                    let prompt = scenePrompt
+                    let cg = try await Task.detached(priority: .userInitiated) {
+                        try self.imageGen.generate(prompt: prompt)
+                    }.value
+                    image = UIImage(cgImage: cg)
+                } else {
+                    image = try await OnlineImage.generate(
+                        prompt: scenePrompt,
+                        base: self.settings.imageBase,
+                        model: self.settings.imageModel,
+                        key: self.settings.imageKey
+                    )
+                }
+
+                // 3. Save the picture and add it to the chat
+                let name = "img-\(Int(Date().timeIntervalSince1970 * 1000)).jpg"
+                let url = self.imageStoreDir().appendingPathComponent(name)
+                try image.jpegData(compressionQuality: 0.9)?.write(to: url, options: .atomic)
+                if var done = self.chat(byID: chatID) {
+                    done.messages.append(ChatMessage(role: "assistant", content: scenePrompt, image: name))
+                    done.updated = Date().timeIntervalSince1970
+                    self.upsert(done)
+                    self.persist()
+                }
+            } catch {
+                if let done = self.chat(byID: chatID) {
+                    var c = done
+                    c.messages.append(ChatMessage(role: "assistant", content: "\u{26A0}\u{FE0F} Image failed: \(error.localizedDescription)"))
+                    self.upsert(c)
+                    self.persist()
+                }
+            }
+            await MainActor.run {
+                self.drawingImage = false
+                self.imageProgressText = ""
+                self.imageChatID = nil
+            }
+        }
+    }
+
     private func buildMessages(_ chat: Chat) -> [(String, String)] {
         var msgs: [(String, String)] = []
         var sys = ""
@@ -284,9 +413,9 @@ final class ChatStore: ObservableObject {
                 reply = reply.isEmpty ? "(stopped)" : reply
             } catch {
                 if route == .offline && !self.settings.onlineKey.isEmpty {
-                    reply = (try? await self.completeOnline(msgs)) ?? "⚠️ \(error.localizedDescription)"
+                    reply = (try? await self.completeOnline(msgs)) ?? "\u{26A0}\u{FE0F} \(error.localizedDescription)"
                 } else {
-                    reply = "⚠️ \(error.localizedDescription)"
+                    reply = "\u{26A0}\u{FE0F} \(error.localizedDescription)"
                 }
             }
             if var done = self.chat(byID: chatID), !reply.isEmpty {
