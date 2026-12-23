@@ -1,4 +1,5 @@
 name: Build IPA
+# 23 Dec 15:15: retry after a macOS arm64 runner-capacity queue-out (no step ran).
 # 23 Dec 14:22: app build now emits its real compiler errors as check-run
 # annotations (::error:: lines), so the failure is readable via the unauthenticated
 # annotations API instead of relying on the debug-step git push, which never lands.
@@ -117,3 +118,4 @@ jobs:
           git add ci-debug-log.txt || true
           git -c user.email=ci@example.com -c user.name=ci commit -m "CI: attach build debug log" || true
           git push || true
+
