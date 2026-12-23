@@ -83,6 +83,7 @@ jobs:
             -DLLAMA_BUILD_SERVER=OFF \
             -DLLAMA_BUILD_TOOLS=OFF \
             -DLLAMA_BUILD_COMMON=OFF \
+            -DLLAMA_BUILD_APP=OFF \
             -DLLAMA_CURL=OFF \
             -DBUILD_SHARED_LIBS=OFF \
           ) 2>&1 | tee llama-build.log || STATUS=$?
