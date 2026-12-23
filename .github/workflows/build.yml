@@ -1,4 +1,5 @@
 name: Build IPA
+# 23 Dec 15:45: retry after another macOS arm64 runner-capacity queue-out (run 23, no step ran).
 # 23 Dec 15:15: retry after a macOS arm64 runner-capacity queue-out (no step ran).
 # 23 Dec 14:22: app build now emits its real compiler errors as check-run
 # annotations (::error:: lines), so the failure is readable via the unauthenticated
