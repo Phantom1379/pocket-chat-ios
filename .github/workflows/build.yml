@@ -1,4 +1,9 @@
 name: Build IPA
+# 23 Dec 18:30: run 30 failed in the llama.cpp iOS cmake step. That step had no error
+# annotations and the debug-log release step failed (no contents:write permission), so
+# nothing readable came back. Now: the llama build tees its output and emits ::error::
+# annotations on failure, the debug release carries both logs, and the workflow declares
+# permissions: contents: write.
 # 23 Dec 18:05: retry, run 29 queued out on macOS arm64 runner capacity (no step ran).
 # 23 Dec 17:40: retry, run 28 queued out on macOS arm64 runner capacity (no step ran).
 # 23 Dec 17:20: run 27 failed at the app LINK stage. Root cause: nothing linked the
@@ -17,6 +22,9 @@ on:
   push:
     branches: [ main ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -58,7 +66,7 @@ jobs:
         run: |
           set -o pipefail
           cd thirdparty/llama.cpp
-          cmake -B build \
+          (cmake -B build \
             -DCMAKE_SYSTEM_NAME=iOS \
             -DCMAKE_OSX_SYSROOT=iphoneos \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
@@ -73,8 +81,16 @@ jobs:
             -DLLAMA_BUILD_TOOLS=OFF \
             -DLLAMA_BUILD_COMMON=OFF \
             -DLLAMA_CURL=OFF \
-            -DBUILD_SHARED_LIBS=OFF
-          cmake --build build --config Release -- -j$(sysctl -n hw.ncpu)
+            -DBUILD_SHARED_LIBS=OFF \
+          ) 2>&1 | tee llama-build.log || STATUS=$?
+          if [ -n "$STATUS" ] && [ "$STATUS" -ne 0 ]; then
+            echo "::error::llama.cpp iOS cmake build failed (exit $STATUS)"
+            grep -E "CMake Error|error:|Error [0-9]|FAILED" llama-build.log | sort -u | head -12 | while IFS= read -r line; do
+              echo "::error::${line:0:300}"
+            done
+            tail -60 llama-build.log > llama-build-tail.txt
+            exit "$STATUS"
+          fi
 
       - name: Install llama.cpp headers
         run: |
@@ -144,6 +160,7 @@ jobs:
         run: |
           { echo '# xcodebuild tail'; tail -400 xcodebuild.log 2>/dev/null || echo '(no xcodebuild.log: build did not reach the app compile step)'; } > ci-debug-log.txt
           tail -400 xcodebuild.log 2>/dev/null > xcodebuild-tail.txt || echo '(no xcodebuild.log)' > xcodebuild-tail.txt
+          cp thirdparty/llama.cpp/llama-build-tail.txt . 2>/dev/null || tail -60 thirdparty/llama.cpp/llama-build.log 2>/dev/null > llama-build-tail.txt || echo '(no llama build log)' > llama-build-tail.txt
 
       - name: Publish debug log
         if: failure()
@@ -151,4 +168,6 @@ jobs:
         with:
           tag_name: debug-${{ github.run_number }}
           name: 'Debug log · build ${{ github.run_number }}'
-          files: xcodebuild-tail.txt
+          files: |
+            xcodebuild-tail.txt
+            llama-build-tail.txt
