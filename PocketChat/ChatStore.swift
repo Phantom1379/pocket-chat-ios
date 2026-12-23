@@ -274,7 +274,8 @@ final class ChatStore: ObservableObject {
                     let template = MODEL_CATALOG.first { $0.file == self.settings.loadedModelFile }?.template ?? "chatml"
                     let msgs = promptMsgs
                     scenePrompt = try await Task.detached(priority: .userInitiated) {
-                        try self.llama.complete(messages: msgs, template: template, temperature: 0.8, maxTokens: 160)
+                        try self.llama.complete(messages: msgs, template: template, temperature: 0.8, maxTokens: 160,
+                                                onDelta: { _ in })
                     }.value
                 } else if !self.settings.onlineKey.isEmpty {
                     scenePrompt = try await self.completeOnline(promptMsgs)
@@ -471,3 +472,4 @@ final class ChatStore: ObservableObject {
         return reply
     }
 }
+

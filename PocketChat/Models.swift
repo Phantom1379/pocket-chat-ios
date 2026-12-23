@@ -5,6 +5,7 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var id: String = UUID().uuidString
     var role: String
     var content: String
+    var image: String? = nil
 }
 
 struct Chat: Codable, Identifiable, Equatable {
@@ -78,6 +79,10 @@ struct AppSettings: Codable, Equatable {
     var onlineModel: String = "gpt-4o-mini"
     var onlineKey: String = ""
     var loadedModelFile: String = ""
+    var imageMode: ChatMode = .auto
+    var imageBase: String = ""
+    var imageModel: String = ""
+    var imageKey: String = ""
     var background: String?
     var backgroundPreset: BackgroundPreset {
         get { BackgroundPreset(rawValue: background ?? "") ?? .midnight }
@@ -121,4 +126,22 @@ let MODEL_CATALOG: [ModelEntry] = [
     ModelEntry(id: "llama32-1b", repo: "bartowski/Llama-3.2-1B-Instruct-GGUF",
                file: "Llama-3.2-1B-Instruct-Q4_K_M.gguf", sizeGB: 0.8, template: "llama3",
                label: "Llama 3.2 · 1B", note: "Tiny and quick, easiest on battery."),
+]
+
+// MARK: on-device image model (Core ML Stable Diffusion 1.5)
+struct ImageModelEntry: Identifiable, Hashable {
+    let id: String
+    let repo: String
+    let subfolder: String
+    let tokenizerFolder: String
+    let sizeGB: Double
+    let label: String
+    let note: String
+}
+
+let IMAGE_MODEL_CATALOG: [ImageModelEntry] = [
+    ImageModelEntry(id: "sd15-coreml", repo: "apple/coreml-stable-diffusion-v1-5",
+                    subfolder: "split_einsum/compiled", tokenizerFolder: "split_einsum/compiled",
+                    sizeGB: 3.9, label: "Stable Diffusion 1.5 · Core ML",
+                    note: "On-device drawing engine. Downloads once, then the wand draws offline.")
 ]
