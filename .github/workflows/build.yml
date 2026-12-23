@@ -1,60 +1,36 @@
 name: Build IPA
-# 22 Dec 23:45 GMT: run 51197245315 failed in the llama.cpp build step (exit 2).
-# Changes: switch to the Xcode generator (same recipe llama.cpp's own iOS CI uses),
-# make tool installs fail loudly instead of '|| true', build the log to a file,
-# and on llama-build failure open an issue with the log tail so the error is readable.
-# 23 Dec 00:13 GMT: run 51201136441 failed in the llama.cpp build step (exit 65) AND the
-# log-tail issue step also failed (exit 1), so the compiler error stayed unreadable.
-# Changes: capture the cmake configure stage into llama-build.log too, and on failure
-# commit the log tail to the repo as ci-debug-log.txt instead of opening an issue.
-# Commits whose message starts [ci-debug] skip the build job, so this cannot loop.
-# 23 Dec 00:31 GMT (d361073, by the repo owner): run 51205931070 failed again; the committed
-# ci-debug-log.txt showed the llama.cpp CLI app target (llama-app) still compiling and missing
-# its generated headers ('server-common.h', 'build-info.h'). LLAMA_BUILD_TOOLS=OFF does not
-# turn that target off. Changes: add -DLLAMA_BUILD_APP=OFF, disable the BLAS/Accelerate
-# backends (nothing needs them and the Accelerate framework was not in the app link line),
-# and exclude common/vendor static libs from the app link line.
-# 23 Dec 00:50 GMT: run 6 (e5f74d4, agent) reported success but its IPA had no app binary:
-# with Accelerate left on the app link fails on undefined Accelerate symbols, and the app
-# step's '| tail -40' masked the exit code. Changes: restore the owner's BLAS/Accelerate-off
-# and link-line changes from d361073, add 'set -o pipefail' to the app build step so a real
-# failure can never look green again, and fail packaging if the app binary is missing.
 
 on:
   push:
-    branches: [main]
+    branches: [ main ]
   workflow_dispatch:
-
-permissions:
-  contents: write
 
 jobs:
   build:
     runs-on: macos-15
-    if: ${{ !contains(github.event.head_commit.message, '[ci-debug]') }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install tools
+      - name: Generate app icon
         run: |
-          command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
-          command -v cmake >/dev/null 2>&1 || brew install cmake
+          python3 -m pip install --quiet pillow
+          python3 icon_gen.py
 
-      - name: Fetch llama.cpp
-        run: |
-          git clone --depth 1 --branch v1.2.0 https://github.com/ggml-org/llama.cpp thirdparty/llama.cpp
+      - name: Install xcodegen
+        run: brew install xcodegen
 
-      - name: Build llama.cpp for iOS
-        id: build_llama
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Show runner cores
+        run: sysctl -n hw.ncpu
+
+      - name: Build llama.cpp (CPU, no Accelerate, app off)
         run: |
           set -o pipefail
           cd thirdparty/llama.cpp
-          cmake -B build-ios -G Xcode \
-            -DCMAKE_SYSTEM_NAME=iOS \
-            -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 \
+          cmake -B build \
             -DCMAKE_BUILD_TYPE=Release \
-            -DBUILD_SHARED_LIBS=OFF \
             -DGGML_METAL=OFF \
             -DGGML_BLAS=OFF \
             -DGGML_ACCELERATE=OFF \
@@ -62,60 +38,56 @@ jobs:
             -DLLAMA_BUILD_TESTS=OFF \
             -DLLAMA_BUILD_SERVER=OFF \
             -DLLAMA_BUILD_TOOLS=OFF \
-            -DLLAMA_BUILD_APP=OFF \
-            -DLLAMA_CURL=OFF \
-            2>&1 | tee ../../llama-build.log
-          cmake --build build-ios --config Release -j$(sysctl -n hw.ncpu) -- CODE_SIGNING_ALLOWED=NO 2>&1 | tee -a ../../llama-build.log
+            -DLLAMA_BUILD_COMMON=OFF \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DLLAMA_BUILD_APP=OFF
+          cmake --build build --config Release -- -j$(sysctl -n hw.ncpu)
 
-      - name: Save build log on failure
-        if: failure() && steps.build_llama.conclusion == 'failure'
+      - name: Install llama.cpp headers
         run: |
-          if [ -f llama-build.log ]; then
-            tail -n 300 llama-build.log > ci-debug-log.txt
-          else
-            echo "llama-build.log was not produced; the configure stage failed before tee ran." > ci-debug-log.txt
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add ci-debug-log.txt
-          git commit -m "[ci-debug] llama.cpp build log tail from run $GITHUB_RUN_ID"
-          git push
+          mkdir -p thirdparty/llama.cpp/build/include
+          cp thirdparty/llama.cpp/include/llama.h thirdparty/llama.cpp/build/include/
+          mkdir -p thirdparty/llama.cpp/ggml/include
+          cp thirdparty/llama.cpp/ggml/include/*.h thirdparty/llama.cpp/ggml/include/
 
-      - name: Write link settings
-        run: |
-          LIBS=$(find thirdparty/llama.cpp/build-ios -name 'lib*.a' ! -path '*/common/*' ! -path '*/vendor/*' | sed 's#^#"$(PROJECT_DIR)/#; s#$#"#' | tr '\n' ' ')
-          printf 'OTHER_LDFLAGS = %s -lc++\n' "$LIBS" > ios-libs.xcconfig
-          cat ios-libs.xcconfig
-
-      - name: Generate Xcode project
-        run: xcodegen generate
-
-      - name: Build app (unsigned)
+      - name: Build the app
         run: |
           set -o pipefail
-          xcodebuild -project PocketChat.xcodeproj -scheme PocketChat \
-            -configuration Release -sdk iphoneos -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            -allowProvisioningUpdates build 2>&1 | tail -40
+          xcodebuild -project PocketChat.xcodeproj \
+            -scheme PocketChat \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            build 2>&1 | tee xcodebuild.log | tail -40
 
-      - name: Package IPA
-        run: |
+          APP=$(find build/Build/Products -name "*.app" -maxdepth 4 | head -1)
+          echo "APP=$APP"
+          BIN="$APP/PocketChat"
+          test -f "$BIN" || { echo 'app binary missing (build produced a shell app)'; exit 1; }
+
           mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/PocketChat.app Payload/
-          test -f Payload/PocketChat.app/PocketChat || { echo 'app binary missing from .app'; ls -la Payload/PocketChat.app; exit 1; }
-          zip -qry PocketChat.ipa Payload
-          ls -la PocketChat.ipa
+          cp -R "$APP" Payload/
+          zip -r PocketChat.ipa Payload
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PocketChat-unsigned-ipa
+          name: PocketChat-ipa
           path: PocketChat.ipa
 
-      - name: Create release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Release IPA
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: 'Pocket Chat IPA · build ${{ github.run_number }}'
+          files: PocketChat.ipa
+
+      - name: Debug on failure
+        if: failure()
         run: |
-          gh release create "build-${GITHUB_RUN_NUMBER}" PocketChat.ipa \
-            --title "Unsigned IPA · build ${GITHUB_RUN_NUMBER}" \
-            --notes "Unsigned IPA. Sign it with your own method (e.g. free Apple ID sideloading)."
+          { echo '# xcodebuild tail'; tail -100 xcodebuild.log; } > ci-debug-log.txt
+          { echo '# llama build log'; cat thirdparty/llama.cpp/build/CMakeFiles/CMakeError.log 2>/dev/null; } >> ci-debug-log.txt
+          git add ci-debug-log.txt
+          git commit -m "CI: attach build debug log" || true
+          git push || true
