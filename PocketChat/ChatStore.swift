@@ -34,6 +34,17 @@ final class ChatStore: ObservableObject {
     var localFile: URL { documentsURL.appendingPathComponent("chats.json") }
     var personasFile: URL { documentsURL.appendingPathComponent("characters.json") }
 
+    // Models live in the linked iCloud Drive folder when there is one, so iOS can
+    // free phone space and re-download on demand; Documents is the fallback.
+    func modelURL(_ file: String) -> URL {
+        if let folder = bookmarkFolder() {
+            let dir = folder.appendingPathComponent("models", isDirectory: true)
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            return dir.appendingPathComponent(file)
+        }
+        return documentsURL.appendingPathComponent(file)
+    }
+
     init() {
         if let d = defaults.data(forKey: "app.settings"),
            let s = try? JSONDecoder().decode(AppSettings.self, from: d) {
@@ -242,7 +253,7 @@ final class ChatStore: ObservableObject {
                     if self.llama.loadedPath == nil {
                         guard !self.settings.loadedModelFile.isEmpty else { throw AppError.noModel }
                         self.loadingModel = true
-                        let path = self.documentsURL.appendingPathComponent(self.settings.loadedModelFile).path
+                        let path = self.modelURL(self.settings.loadedModelFile).path
                         _ = try await Task.detached {
                             try self.llama.load(path: path)
                             return true

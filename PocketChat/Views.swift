@@ -290,7 +290,7 @@ struct ModelsView: View {
             List {
                 ForEach(MODEL_CATALOG) { entry in row(entry) }
                 Section {
-                    Text("Models download once from Hugging Face, then live on this phone and work offline. Smaller is faster and lighter on battery.")
+                    Text("Models download once from Hugging Face. With an iCloud folder linked they are kept there, so iOS can free phone space and re-download on demand. Smaller is faster and lighter on battery.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -303,8 +303,12 @@ struct ModelsView: View {
 
     @ViewBuilder
     private func row(_ e: ModelEntry) -> some View {
-        let path = store.documentsURL.appendingPathComponent(e.file).path
-        let downloaded = FileManager.default.fileExists(atPath: path)
+        let iCloudURL = store.modelURL(e.file)
+        let docsURL = store.documentsURL.appendingPathComponent(e.file)
+        let fm = FileManager.default
+        let inICloud = fm.fileExists(atPath: iCloudURL.path)
+        let available = inICloud || fm.fileExists(atPath: docsURL.path)
+        let path = inICloud ? iCloudURL.path : docsURL.path
         HStack {
             VStack(alignment: .leading, spacing: 3) {
                 Text(e.label).font(.headline)
@@ -324,12 +328,12 @@ struct ModelsView: View {
                 } else {
                     Text("Loaded ✓").font(.callout).foregroundStyle(.green)
                 }
-            } else if downloaded {
+            } else if available {
                 Button("Load") { load(e, at: path) }
                     .buttonStyle(.bordered)
             } else {
                 Button("Download") {
-                    dl.start(e, to: store.documentsURL.appendingPathComponent(e.file))
+                    dl.start(e, to: iCloudURL)
                 }
                 .buttonStyle(.borderedProminent)
             }
