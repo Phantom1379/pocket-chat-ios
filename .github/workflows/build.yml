@@ -8,11 +8,17 @@ name: Build IPA
 # Changes: capture the cmake configure stage into llama-build.log too, and on failure
 # commit the log tail to the repo as ci-debug-log.txt instead of opening an issue.
 # Commits whose message starts [ci-debug] skip the build job, so this cannot loop.
-# 23 Dec 00:32 GMT: ci-debug-log.txt from run 51205931070 showed the real error: the
-# 'llama-app' unified CLI target was being compiled and died on missing generated headers
-# (app/llama.cpp: 'build-info.h' file not found). In llama.cpp v1.2.0 app/ is gated by
-# LLAMA_BUILD_APP (defaults ON for standalone builds), not by LLAMA_BUILD_TOOLS.
-# Added -DLLAMA_BUILD_APP=OFF so only the libraries build.
+# 23 Dec 00:31 GMT (d361073, by the repo owner): run 51205931070 failed again; the committed
+# ci-debug-log.txt showed the llama.cpp CLI app target (llama-app) still compiling and missing
+# its generated headers ('server-common.h', 'build-info.h'). LLAMA_BUILD_TOOLS=OFF does not
+# turn that target off. Changes: add -DLLAMA_BUILD_APP=OFF, disable the BLAS/Accelerate
+# backends (nothing needs them and the Accelerate framework was not in the app link line),
+# and exclude common/vendor static libs from the app link line.
+# 23 Dec 00:50 GMT: run 6 (e5f74d4, agent) reported success but its IPA had no app binary:
+# with Accelerate left on the app link fails on undefined Accelerate symbols, and the app
+# step's '| tail -40' masked the exit code. Changes: restore the owner's BLAS/Accelerate-off
+# and link-line changes from d361073, add 'set -o pipefail' to the app build step so a real
+# failure can never look green again, and fail packaging if the app binary is missing.
 
 on:
   push:
@@ -50,6 +56,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_SHARED_LIBS=OFF \
             -DGGML_METAL=OFF \
+            -DGGML_BLAS=OFF \
+            -DGGML_ACCELERATE=OFF \
             -DLLAMA_BUILD_EXAMPLES=OFF \
             -DLLAMA_BUILD_TESTS=OFF \
             -DLLAMA_BUILD_SERVER=OFF \
@@ -75,7 +83,7 @@ jobs:
 
       - name: Write link settings
         run: |
-          LIBS=$(find thirdparty/llama.cpp/build-ios -name 'lib*.a' | sed 's#^#"$(PROJECT_DIR)/#; s#$#"#' | tr '\n' ' ')
+          LIBS=$(find thirdparty/llama.cpp/build-ios -name 'lib*.a' ! -path '*/common/*' ! -path '*/vendor/*' | sed 's#^#"$(PROJECT_DIR)/#; s#$#"#' | tr '\n' ' ')
           printf 'OTHER_LDFLAGS = %s -lc++\n' "$LIBS" > ios-libs.xcconfig
           cat ios-libs.xcconfig
 
@@ -84,15 +92,17 @@ jobs:
 
       - name: Build app (unsigned)
         run: |
+          set -o pipefail
           xcodebuild -project PocketChat.xcodeproj -scheme PocketChat \
             -configuration Release -sdk iphoneos -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            -allowProvisioningUpdates build | tail -40
+            -allowProvisioningUpdates build 2>&1 | tail -40
 
       - name: Package IPA
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/PocketChat.app Payload/
+          test -f Payload/PocketChat.app/PocketChat || { echo 'app binary missing from .app'; ls -la Payload/PocketChat.app; exit 1; }
           zip -qry PocketChat.ipa Payload
           ls -la PocketChat.ipa
 
