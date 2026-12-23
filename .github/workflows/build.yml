@@ -34,6 +34,13 @@ jobs:
       - name: Show runner cores
         run: sysctl -n hw.ncpu
 
+      - name: Fetch llama.cpp
+        run: |
+          if [ ! -f thirdparty/llama.cpp/CMakeLists.txt ]; then
+            rm -rf thirdparty/llama.cpp
+            git clone --depth 1 --branch v1.2.0 https://github.com/ggml-org/llama.cpp thirdparty/llama.cpp
+          fi
+
       - name: Build llama.cpp (CPU, no Accelerate, app off)
         run: |
           set -o pipefail
@@ -89,7 +96,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: 'Pocket Chat IPA \u{00B7} build ${{ github.run_number }}'
+          name: 'Pocket Chat IPA · build ${{ github.run_number }}'
           files: PocketChat.ipa
 
       - name: Debug on failure
