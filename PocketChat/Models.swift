@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 struct ChatMessage: Codable, Identifiable, Equatable {
     var id: String = UUID().uuidString
@@ -12,9 +13,22 @@ struct Chat: Codable, Identifiable, Equatable {
     var messages: [ChatMessage]
     var created: Double
     var updated: Double
+    var characterID: String?
 }
 
 struct SyncFile: Codable { var v: Int; var chats: [Chat] }
+
+struct Persona: Codable, Identifiable, Equatable {
+    var id: String = UUID().uuidString
+    var name: String
+    var emoji: String = "🙂"
+    var about: String = ""
+    var personality: String = ""
+    var greeting: String = ""
+    var created: Double = Date().timeIntervalSince1970
+}
+
+struct PersonaFile: Codable { var v: Int; var personas: [Persona] }
 
 enum ChatMode: String, Codable, CaseIterable, Identifiable {
     case auto, offline, online
@@ -28,6 +42,34 @@ enum ChatMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum BackgroundPreset: String, CaseIterable, Identifiable {
+    case midnight, charcoal, deepBlue, emerald, wine, slate
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .midnight: return "Midnight Purple"
+        case .charcoal: return "Charcoal"
+        case .deepBlue: return "Deep Blue"
+        case .emerald: return "Emerald Night"
+        case .wine: return "Wine"
+        case .slate: return "Slate"
+        }
+    }
+    var colors: [Color] {
+        switch self {
+        case .midnight: return [Color(red: 0.09, green: 0.06, blue: 0.15), Color(red: 0.17, green: 0.10, blue: 0.26)]
+        case .charcoal: return [Color(red: 0.07, green: 0.07, blue: 0.08), Color(red: 0.13, green: 0.13, blue: 0.15)]
+        case .deepBlue: return [Color(red: 0.04, green: 0.07, blue: 0.16), Color(red: 0.08, green: 0.14, blue: 0.27)]
+        case .emerald: return [Color(red: 0.04, green: 0.11, blue: 0.09), Color(red: 0.07, green: 0.20, blue: 0.16)]
+        case .wine: return [Color(red: 0.13, green: 0.05, blue: 0.08), Color(red: 0.22, green: 0.09, blue: 0.13)]
+        case .slate: return [Color(red: 0.10, green: 0.12, blue: 0.14), Color(red: 0.17, green: 0.20, blue: 0.23)]
+        }
+    }
+    var gradient: LinearGradient {
+        LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
+    }
+}
+
 struct AppSettings: Codable, Equatable {
     var mode: ChatMode = .auto
     var systemPrompt: String = ""
@@ -36,6 +78,11 @@ struct AppSettings: Codable, Equatable {
     var onlineModel: String = "gpt-4o-mini"
     var onlineKey: String = ""
     var loadedModelFile: String = ""
+    var background: String?
+    var backgroundPreset: BackgroundPreset {
+        get { BackgroundPreset(rawValue: background ?? "") ?? .midnight }
+        set { background = newValue.rawValue }
+    }
 }
 
 enum AppError: LocalizedError, Equatable {
