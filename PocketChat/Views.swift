@@ -80,10 +80,16 @@ struct ChatView: View {
                                     Bubble(m: m, maxWidth: geo.size.width * 0.84)
                                 }
                             }
+                            if store.imageChatID == chatID && store.drawingImage {
+                                Bubble(m: ChatMessage(id: "drawing", role: "assistant",
+                                                      content: store.imageProgressText.isEmpty ? "Drawing\u{2026}" : store.imageProgressText),
+                                       maxWidth: geo.size.width * 0.84)
+                                    .id("stream-bubble")
+                            }
                             if store.streamingChatID == chatID && (store.streaming || store.loadingModel) {
                                 Bubble(m: ChatMessage(id: "stream", role: "assistant",
-                                                      content: store.loadingModel ? "Loading the model…" :
-                                                        (store.streamingText.isEmpty ? "…" : store.streamingText)),
+                                                      content: store.loadingModel ? "Loading the model\u{2026}" :
+                                                        (store.streamingText.isEmpty ? "\u{2026}" : store.streamingText)),
                                        maxWidth: geo.size.width * 0.84)
                                     .id("stream-bubble")
                             }
@@ -95,6 +101,9 @@ struct ChatView: View {
                     .defaultScrollAnchor(.bottom)
                     .scrollDismissesKeyboard(.interactively)
                     .onChange(of: store.streamingText) { _ in
+                        proxy.scrollTo("stream-bubble", anchor: .bottom)
+                    }
+                    .onChange(of: store.imageProgressText) { _ in
                         proxy.scrollTo("stream-bubble", anchor: .bottom)
                     }
                     .onChange(of: chat?.messages.count ?? 0) { _ in
@@ -112,6 +121,13 @@ struct ChatView: View {
                             Image(systemName: "stop.circle.fill").font(.title2)
                         }
                     } else {
+                        Button {
+                            store.sendImage(chatID: chatID)
+                        } label: {
+                            Image(systemName: "wand.and.stars").font(.title3)
+                        }
+                        .disabled(store.drawingImage || store.streaming)
+                        .accessibilityLabel("Draw a scene image")
                         Button {
                             let t = draft
                             draft = ""
@@ -139,12 +155,25 @@ struct Bubble: View {
     var body: some View {
         HStack {
             if m.role == "user" { Spacer(minLength: 12) }
-            Text(m.content)
-                .padding(12)
-                .background(m.role == "user" ? Color.purple.opacity(0.45) : Color(.secondarySystemBackground))
-                .cornerRadius(16)
-                .frame(maxWidth: maxWidth, alignment: m.role == "user" ? .trailing : .leading)
-                .textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 6) {
+                if let name = m.image,
+                   let ui = UIImage(contentsOfFile: ChatStore.resolveImageDir().appendingPathComponent(name).path) {
+                    Image(uiImage: ui)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: maxWidth)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+                if !m.content.isEmpty {
+                    Text(m.content)
+                        .font(m.image != nil ? .caption : .body)
+                }
+            }
+            .padding(12)
+            .background(m.role == "user" ? Color.purple.opacity(0.45) : Color(.secondarySystemBackground))
+            .cornerRadius(16)
+            .frame(maxWidth: maxWidth, alignment: m.role == "user" ? .trailing : .leading)
+            .textSelection(.enabled)
             if m.role != "user" { Spacer(minLength: 12) }
         }
     }
@@ -282,8 +311,10 @@ struct CharacterEditor: View {
 struct ModelsView: View {
     @EnvironmentObject var store: ChatStore
     @StateObject private var dl = ModelDownloader()
+    @StateObject private var imageDL = ImageModelDownloader()
     @State private var activeFile = ""
     @State private var busy = false
+    @State private var imageBusy = false
 
     var body: some View {
         NavigationStack {
@@ -291,6 +322,12 @@ struct ModelsView: View {
                 ForEach(MODEL_CATALOG) { entry in row(entry) }
                 Section {
                     Text("Models download once from Hugging Face. With an iCloud folder linked they are kept there, so iOS can free phone space and re-download on demand. Smaller is faster and lighter on battery.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Section("Image model") {
+                    ForEach(IMAGE_MODEL_CATALOG) { entry in imageRow(entry) }
+                    Text("This is the on-device drawing engine. When it is not loaded, the wand button in a chat uses the free online engine instead.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -334,6 +371,54 @@ struct ModelsView: View {
             } else {
                 Button("Download") {
                     dl.start(e, to: iCloudURL)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func imageRow(_ e: ImageModelEntry) -> some View {
+        let folder = store.imageModelFolder()
+        let downloaded = FileManager.default.fileExists(atPath: folder.appendingPathComponent("TextEncoder.mlmodelc").path)
+        HStack {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(e.label).font(.headline)
+                Text(e.note).font(.footnote).foregroundStyle(.secondary)
+                Text(String(format: "%.1f GB", e.sizeGB)).font(.caption).foregroundStyle(.secondary)
+                if let p = imageDL.progress { ProgressView(value: p) }
+                if let err = imageDL.error {
+                    Text(err).font(.caption).foregroundStyle(.red)
+                }
+            }
+            Spacer()
+            if imageDL.progress != nil {
+                Text("\(Int((imageDL.progress ?? 0) * 100))%").font(.caption.monospacedDigit())
+            } else if store.imageGen.loadedFolder == folder.path && !imageBusy {
+                Text("Loaded ✓").font(.callout).foregroundStyle(.green)
+            } else if imageBusy {
+                ProgressView()
+            } else if downloaded {
+                Button("Load") {
+                    imageBusy = true
+                    let svc = store.imageGen
+                    let f = folder
+                    Task.detached {
+                        do {
+                            try svc.load(folder: f)
+                            await MainActor.run { imageBusy = false }
+                        } catch {
+                            await MainActor.run {
+                                imageBusy = false
+                                imageDL.error = "Load failed: \(error.localizedDescription)"
+                            }
+                        }
+                    }
+                }
+                .buttonStyle(.bordered)
+            } else {
+                Button("Download") {
+                    imageDL.start(entry: e, to: folder)
                 }
                 .buttonStyle(.borderedProminent)
             }
@@ -404,6 +489,24 @@ struct SettingsView: View {
                         Text(store.syncNote).font(.footnote).foregroundStyle(.secondary)
                     }
                 }
+                Section("Image generation") {
+                    Picker("Engine", selection: $store.settings.imageMode) {
+                        Text("Auto (on-device first)").tag(ChatMode.auto)
+                        Text("On-device only").tag(ChatMode.offline)
+                        Text("Online only").tag(ChatMode.online)
+                    }
+                    TextField("Images API base (empty = free built-in engine)",
+                              text: $store.settings.imageBase)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                    TextField("Images model name", text: $store.settings.imageModel)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                    SecureField("Images API key", text: $store.settings.imageKey)
+                    Text("The free built-in engine needs no account. A custom base calls any OpenAI-style images endpoint. Tap the wand in a chat and the character draws the current scene.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
                 Section("Online fallback") {
                     TextField("API base URL", text: $store.settings.onlineBase)
                         .autocorrectionDisabled()
@@ -417,7 +520,7 @@ struct SettingsView: View {
                     Button("Save settings") { store.saveSettings() }
                 }
                 Section("About") {
-                    Text("Chats live on this phone and in your iCloud Drive folder. Nothing leaves the device except messages to the online endpoint you configure.")
+                    Text("Chats live on this phone and in your iCloud Drive folder. Nothing leaves the device except messages to the online endpoints you configure.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
