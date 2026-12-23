@@ -1,8 +1,7 @@
 name: Build IPA
-# 23 Dec 13:53: header-install step failed because it copied ggml/include/*.h onto
-# themselves (cp refuses a same-file copy). It now installs all headers into
-# build/include, which is harmless since the app's search paths use include/ and
-# ggml/include directly.
+# 23 Dec 14:22: app build now emits its real compiler errors as check-run
+# annotations (::error:: lines), so the failure is readable via the unauthenticated
+# annotations API instead of relying on the debug-step git push, which never lands.
 
 on:
   push:
@@ -72,13 +71,21 @@ jobs:
       - name: Build the app
         run: |
           set -o pipefail
+          STATUS=0
           xcodebuild -project PocketChat.xcodeproj \
             -scheme PocketChat \
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
-            build 2>&1 | tee xcodebuild.log | tail -40
+            build 2>&1 | tee xcodebuild.log | tail -40 || STATUS=$?
+          if [ "$STATUS" -ne 0 ]; then
+            echo "::error::xcodebuild exited with status $STATUS"
+            grep -E "error:|fatal error" xcodebuild.log | sort -u | head -10 | while IFS= read -r line; do
+              echo "::error::${line:0:300}"
+            done
+            exit "$STATUS"
+          fi
 
           APP=$(find build/Build/Products -name "*.app" -maxdepth 4 | head -1)
           echo "APP=$APP"
