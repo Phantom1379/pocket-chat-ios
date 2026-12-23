@@ -18,6 +18,7 @@ struct RootView: View {
     var body: some View {
         TabView {
             ChatsView().tabItem { Label("Chats", systemImage: "bubble.left.and.bubble.right") }
+            CharactersView().tabItem { Label("Characters", systemImage: "person.crop.circle") }
             ModelsView().tabItem { Label("Models", systemImage: "square.stack.3d.down.right") }
             SettingsView().tabItem { Label("Settings", systemImage: "gearshape") }
         }
@@ -32,12 +33,17 @@ struct ChatsView: View {
             List {
                 ForEach(store.chats) { chat in
                     NavigationLink(value: chat.id) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(chat.title).lineLimit(1)
-                            Text(chat.messages.last?.content ?? "")
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .font(.footnote)
+                        HStack(spacing: 10) {
+                            if let p = store.persona(byID: chat.characterID) {
+                                Text(p.emoji).font(.title3)
+                            }
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(chat.title).lineLimit(1)
+                                Text(chat.messages.last?.content ?? "")
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .font(.footnote)
+                            }
                         }
                     }
                 }
@@ -64,53 +70,63 @@ struct ChatView: View {
     private var chat: Chat? { store.chat(byID: chatID) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
-                        if let chat {
-                            ForEach(chat.messages) { m in Bubble(m: m) }
+        GeometryReader { geo in
+            VStack(spacing: 0) {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 10) {
+                            if let chat {
+                                ForEach(chat.messages) { m in
+                                    Bubble(m: m, maxWidth: geo.size.width * 0.84)
+                                }
+                            }
+                            if store.streamingChatID == chatID && (store.streaming || store.loadingModel) {
+                                Bubble(m: ChatMessage(id: "stream", role: "assistant",
+                                                      content: store.loadingModel ? "Loading the model…" :
+                                                        (store.streamingText.isEmpty ? "…" : store.streamingText)),
+                                       maxWidth: geo.size.width * 0.84)
+                                    .id("stream-bubble")
+                            }
+                            Color.clear.frame(height: 1).id("bottom-anchor")
                         }
-                        if store.streaming || store.loadingModel {
-                            Bubble(m: ChatMessage(id: "stream", role: "assistant",
-                                                  content: store.loadingModel ? "Loading the model…" :
-                                                    (store.streamingText.isEmpty ? "…" : store.streamingText)))
-                                .id("stream-bubble")
+                        .padding(.horizontal)
+                        .padding(.vertical, 8)
+                    }
+                    .defaultScrollAnchor(.bottom)
+                    .scrollDismissesKeyboard(.interactively)
+                    .onChange(of: store.streamingText) { _ in
+                        proxy.scrollTo("stream-bubble", anchor: .bottom)
+                    }
+                    .onChange(of: chat?.messages.count ?? 0) { _ in
+                        proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                    }
+                }
+                HStack(alignment: .bottom, spacing: 8) {
+                    TextField("Message", text: $draft, axis: .vertical)
+                        .lineLimit(1...5)
+                        .padding(10)
+                        .background(Color(.secondarySystemBackground))
+                        .cornerRadius(18)
+                    if store.streaming && store.streamingChatID == chatID {
+                        Button { store.stopGenerating() } label: {
+                            Image(systemName: "stop.circle.fill").font(.title2)
                         }
-                        Color.clear.frame(height: 1).id("bottom-anchor")
+                    } else {
+                        Button {
+                            let t = draft
+                            draft = ""
+                            store.send(text: t, chatID: chatID)
+                        } label: {
+                            Image(systemName: "arrow.up.circle.fill").font(.title2)
+                        }
+                        .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
-                    .padding(.horizontal)
-                    .padding(.vertical, 8)
                 }
-                .onChange(of: store.streamingText) { _ in
-                    proxy.scrollTo("stream-bubble", anchor: .bottom)
-                }
-                .onChange(of: chat?.messages.count ?? 0) { _ in
-                    proxy.scrollTo("bottom-anchor", anchor: .bottom)
-                }
+                .padding(8)
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField("Message", text: $draft, axis: .vertical)
-                    .lineLimit(1...5)
-                    .padding(10)
-                    .background(Color(.secondarySystemBackground))
-                    .cornerRadius(18)
-                if store.streaming {
-                    Button { store.stopGenerating() } label: {
-                        Image(systemName: "stop.circle.fill").font(.title2)
-                    }
-                } else {
-                    Button {
-                        let t = draft
-                        draft = ""
-                        store.send(text: t, chatID: chatID)
-                    } label: {
-                        Image(systemName: "arrow.up.circle.fill").font(.title2)
-                    }
-                    .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
+            .background {
+                store.settings.backgroundPreset.gradient.ignoresSafeArea()
             }
-            .padding(8)
         }
         .navigationTitle(chat?.title ?? "Chat")
         .navigationBarTitleDisplayMode(.inline)
@@ -119,15 +135,147 @@ struct ChatView: View {
 
 struct Bubble: View {
     let m: ChatMessage
+    var maxWidth: CGFloat
     var body: some View {
         HStack {
-            if m.role == "user" { Spacer(minLength: 40) }
+            if m.role == "user" { Spacer(minLength: 12) }
             Text(m.content)
                 .padding(12)
-                .background(m.role == "user" ? Color.purple.opacity(0.35) : Color(.secondarySystemBackground))
+                .background(m.role == "user" ? Color.purple.opacity(0.45) : Color(.secondarySystemBackground))
                 .cornerRadius(16)
-            if m.role != "user" { Spacer(minLength: 40) }
+                .frame(maxWidth: maxWidth, alignment: m.role == "user" ? .trailing : .leading)
+                .textSelection(.enabled)
+            if m.role != "user" { Spacer(minLength: 12) }
         }
+    }
+}
+
+enum CharacterSheet: Identifiable {
+    case new
+    case edit(Persona)
+    var id: String {
+        switch self {
+        case .new: return "new"
+        case .edit(let p): return p.id
+        }
+    }
+}
+
+struct CharactersView: View {
+    @EnvironmentObject var store: ChatStore
+    @State private var sheet: CharacterSheet?
+    @State private var path: [String] = []
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            Group {
+                if store.personas.isEmpty {
+                    ContentUnavailableView("No characters yet",
+                                           systemImage: "person.crop.circle.badge.plus",
+                                           description: Text("Create one, give it a personality, and every chat with them stays in character."))
+                } else {
+                    List {
+                        ForEach(store.personas) { p in
+                            Button {
+                                path.append(store.newChat(for: p))
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Text(p.emoji.isEmpty ? "🙂" : p.emoji).font(.system(size: 32))
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(p.name).font(.headline).foregroundStyle(.primary)
+                                        if !p.personality.isEmpty {
+                                            Text(p.personality).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                                        }
+                                    }
+                                }
+                            }
+                            .swipeActions(edge: .trailing) {
+                                Button {
+                                    sheet = .edit(p)
+                                } label: { Label("Edit", systemImage: "pencil") }
+                                .tint(.orange)
+                            }
+                        }
+                        .onDelete { store.deletePersona(at: $0) }
+                    }
+                }
+            }
+            .navigationTitle("Characters")
+            .navigationDestination(for: String.self) { id in ChatView(chatID: id) }
+            .toolbar {
+                Button { sheet = .new } label: { Image(systemName: "plus") }
+            }
+            .sheet(item: $sheet) { s in
+                switch s {
+                case .new: CharacterEditor(character: nil)
+                case .edit(let p): CharacterEditor(character: p)
+                }
+            }
+        }
+    }
+}
+
+struct CharacterEditor: View {
+    @EnvironmentObject var store: ChatStore
+    @Environment(\.dismiss) private var dismiss
+    let original: Persona?
+    @State private var name: String
+    @State private var emoji: String
+    @State private var about: String
+    @State private var personality: String
+    @State private var greeting: String
+
+    init(character: Persona?) {
+        self.original = character
+        _name = State(initialValue: character?.name ?? "")
+        let startEmoji = character?.emoji ?? ""
+        _emoji = State(initialValue: startEmoji.isEmpty ? "🙂" : startEmoji)
+        _about = State(initialValue: character?.about ?? "")
+        _personality = State(initialValue: character?.personality ?? "")
+        _greeting = State(initialValue: character?.greeting ?? "")
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Character") {
+                    TextField("Name", text: $name)
+                    TextField("Emoji", text: $emoji)
+                }
+                Section("Who they are") {
+                    TextEditor(text: $about).frame(minHeight: 70)
+                }
+                Section("Personality") {
+                    TextEditor(text: $personality).frame(minHeight: 70)
+                }
+                Section("Greeting (their first message)") {
+                    TextEditor(text: $greeting).frame(minHeight: 70)
+                }
+            }
+            .navigationTitle(original == nil ? "New character" : "Edit character")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save() }
+                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+        }
+    }
+
+    private func save() {
+        var p = original ?? Persona(name: "")
+        p.name = name.trimmingCharacters(in: .whitespaces)
+        let e = emoji.trimmingCharacters(in: .whitespaces)
+        p.emoji = e.isEmpty ? "🙂" : String(e.prefix(4))
+        p.about = about
+        p.personality = personality
+        p.greeting = greeting
+        store.upsertPersona(p)
+        dismiss()
     }
 }
 
@@ -208,6 +356,14 @@ struct ModelsView: View {
 
 struct SettingsView: View {
     @EnvironmentObject var store: ChatStore
+
+    private var backgroundBinding: Binding<BackgroundPreset> {
+        Binding(
+            get: { store.settings.backgroundPreset },
+            set: { store.settings.backgroundPreset = $0 }
+        )
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -224,6 +380,11 @@ struct SettingsView: View {
                     TextField("System prompt (empty = model's raw behaviour)",
                               text: $store.settings.systemPrompt, axis: .vertical)
                         .lineLimit(2...6)
+                }
+                Section("Appearance") {
+                    Picker("Chat background", selection: backgroundBinding) {
+                        ForEach(BackgroundPreset.allCases) { p in Text(p.label).tag(p) }
+                    }
                 }
                 Section("iCloud backup") {
                     FolderPicker { url in store.linkICloudFolder(url) }
