@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Stdlib-only fallback icon (no Pillow needed) in case pip install fails on CI."""
-import struct, zlib
+import struct, zlib, os
 
 S = 1024
 top, bottom = (154, 70, 207), (108, 14, 163)
@@ -46,7 +46,6 @@ def chunk(tag, data):
 
 ihdr = struct.pack(">IIBBBBB", S, S, 8, 2, 0, 0, 0)
 png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b"")
-import os
 out_dir = "PocketChat/Assets.xcassets/AppIcon.appiconset"
 os.makedirs(out_dir, exist_ok=True)
 with open(os.path.join(out_dir, "icon1024.png"), "wb") as f:

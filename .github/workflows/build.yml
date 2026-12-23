@@ -1,24 +1,15 @@
-# 23 Dec: single-macOS-runner queue churn cancels sibling pushes; latest push wins.
-# 23 Dec 12:56: icon step failed with exit 1 (pip install blocked/absent on the runner);
-# now it uses Pillow only if already importable, tries three install routes, and falls
-# back to a stdlib-only PNG generator so the build always gets an icon.
 name: Build IPA
 
 on:
   push:
+    branches: [ main ]
   workflow_dispatch:
-
-concurrency:
-  group: build-ipa
-  cancel-in-progress: true
 
 jobs:
   build:
-    runs-on: macos-latest
-    timeout-minutes: 75
+    runs-on: macos-15
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
       - name: Generate app icon
         run: |
@@ -45,21 +36,21 @@ jobs:
 
       - name: Build llama.cpp (CPU, no Accelerate, app off)
         run: |
-          set -euo pipefail
-          git clone --depth 1 --branch v1.2.0 https://github.com/ggml-org/llama.cpp thirdparty/llama.cpp
-          cmake -S thirdparty/llama.cpp -B thirdparty/llama.cpp/build \
+          set -o pipefail
+          cd thirdparty/llama.cpp
+          cmake -B build \
             -DCMAKE_BUILD_TYPE=Release \
-            -DGGML_ACCELERATE=OFF \
             -DGGML_METAL=OFF \
-            -DGGML_NATIVE=OFF \
-            -DGGML_APPLE_BLAS=OFF \
-            -DLLAMA_BUILD_COMMON=OFF \
-            -DLLAMA_BUILD_TESTS=OFF \
+            -DGGML_BLAS=OFF \
+            -DGGML_ACCELERATE=OFF \
             -DLLAMA_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_TESTS=OFF \
             -DLLAMA_BUILD_SERVER=OFF \
-            -DLLAMA_CURL=OFF \
-            -DBUILD_SHARED_LIBS=OFF
-          cmake --build thirdparty/llama.cpp/build --config Release -j "$(sysctl -n hw.ncpu)" --target llama
+            -DLLAMA_BUILD_TOOLS=OFF \
+            -DLLAMA_BUILD_COMMON=OFF \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DLLAMA_BUILD_APP=OFF
+          cmake --build build --config Release -- -j$(sysctl -n hw.ncpu)
 
       - name: Install llama.cpp headers
         run: |
@@ -68,74 +59,43 @@ jobs:
           mkdir -p thirdparty/llama.cpp/ggml/include
           cp thirdparty/llama.cpp/ggml/include/*.h thirdparty/llama.cpp/ggml/include/
 
-      - name: Write ios-libs.xcconfig
-        run: |
-          LIB="$(ls thirdparty/llama.cpp/build/src/libllama.a 2>/dev/null || echo MISSING)"
-          GGML="$(ls thirdparty/llama.cpp/build/src/libggml.a 2>/dev/null || true)"
-          GGML_CPU="$(ls thirdparty/llama.cpp/build/src/libggml-cpu.a 2>/dev/null || true)"
-          GGML_BASE="$(ls thirdparty/llama.cpp/build/src/libggml-base.a 2>/dev/null || true)"
-          if [ "$LIB" = "MISSING" ]; then
-            LIB="$(find thirdparty/llama.cpp/build -name 'libllama.a' -print -quit)"
-            GGML="$(find thirdparty/llama.cpp/build -name 'libggml.a' -print -quit)"
-            GGML_CPU="$(find thirdparty/llama.cpp/build -name 'libggml-cpu.a' -print -quit)"
-            GGML_BASE="$(find thirdparty/llama.cpp/build -name 'libggml-base.a' -print -quit)"
-          fi
-          echo "llama lib: $LIB"
-          echo "ggml libs: $GGML $GGML_CPU $GGML_BASE"
-          test -n "$LIB" && test -f "$LIB"
-          FLAGS="-force_load \"$LIB\""
-          for f in "$GGML" "$GGML_CPU" "$GGML_BASE"; do
-            if [ -n "$f" ] && [ -f "$f" ]; then FLAGS="$FLAGS -force_load \"$f\""; fi
-          done
-          printf 'OTHER_LDFLAGS = %s\n' "$FLAGS" > ios-libs.xcconfig
-          cat ios-libs.xcconfig
-
       - name: Build the app
         run: |
           set -o pipefail
-          mkdir -p build/include
-          cp thirdparty/llama.cpp/build/include/llama.h build/include/ 2>/dev/null || true
           xcodebuild -project PocketChat.xcodeproj \
-            -scheme PocketChat -configuration Release \
+            -scheme PocketChat \
+            -configuration Release \
             -destination 'generic/platform=iOS' \
-            -derivedDataPath build/DerivedData \
+            -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             build 2>&1 | tee xcodebuild.log | tail -40
+
+          APP=$(find build/Build/Products -name "*.app" -maxdepth 4 | head -1)
+          echo "APP=$APP"
+          BIN="$APP/PocketChat"
+          test -f "$BIN" || { echo 'app binary missing (build produced a shell app)'; exit 1; }
+
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -r PocketChat.ipa Payload
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PocketChat-app
-          path: build/DerivedData/Build/Products/Release-iphoneos/PocketChat.app
-
-      - name: Package IPA
-        if: success()
-        run: |
-          set -euo pipefail
-          cd build/DerivedData/Build/Products/Release-iphoneos
-          mkdir -p Payload
-          rm -rf Payload/PocketChat.app
-          cp -R PocketChat.app Payload/
-          zip -qry PocketChat.ipa Payload
-          cd "$GITHUB_WORKSPACE"
-          cp build/DerivedData/Build/Products/Release-iphoneos/PocketChat.ipa .
-          BUMP="$(ls -1 PocketChat-*.ipa 2>/dev/null | wc -l | tr -d ' ')"
-          N=$((BUMP + 1))
-          mv PocketChat.ipa "PocketChat-build-$N.ipa"
-          echo "IPA is PocketChat-build-$N.ipa"
+          name: PocketChat-ipa
+          path: PocketChat.ipa
 
       - name: Release IPA
         uses: softprops/action-gh-release@v2
-        if: success()
         with:
-          tag_name: pocketchat-build-${{ github.run_number }}
-          name: PocketChat IPA build ${{ github.run_number }}
-          files: PocketChat-*.ipa
+          tag_name: build-${{ github.run_number }}
+          name: 'Pocket Chat IPA \u{00B7} build ${{ github.run_number }}'
+          files: PocketChat.ipa
 
       - name: Debug on failure
         if: failure()
         run: |
-          { echo '# xcodebuild tail'; tail -100 xcodebuild.log 2>/dev/null || echo '(no xcodebuild.log)'; } > ci-debug-log.txt
+          { echo '# xcodebuild tail'; tail -100 xcodebuild.log 2>/dev/null || echo '(no xcodebuild.log: build did not reach the app compile step)'; } > ci-debug-log.txt
           { echo '# llama build log'; cat thirdparty/llama.cpp/build/CMakeFiles/CMakeError.log 2>/dev/null || true; } >> ci-debug-log.txt
           git add ci-debug-log.txt || true
           git -c user.email=ci@example.com -c user.name=ci commit -m "CI: attach build debug log" || true
