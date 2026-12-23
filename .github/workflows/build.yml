@@ -1,6 +1,8 @@
 name: Build IPA
-# 23 Dec 13:24: previous run was cancelled by GitHub ('job not acquired by hosted runner',
-# macOS arm64 capacity constraints) before any step ran. Retrying on the same config.
+# 23 Dec 13:53: header-install step failed because it copied ggml/include/*.h onto
+# themselves (cp refuses a same-file copy). It now installs all headers into
+# build/include, which is harmless since the app's search paths use include/ and
+# ggml/include directly.
 
 on:
   push:
@@ -65,8 +67,7 @@ jobs:
         run: |
           mkdir -p thirdparty/llama.cpp/build/include
           cp thirdparty/llama.cpp/include/llama.h thirdparty/llama.cpp/build/include/
-          mkdir -p thirdparty/llama.cpp/ggml/include
-          cp thirdparty/llama.cpp/ggml/include/*.h thirdparty/llama.cpp/ggml/include/
+          cp thirdparty/llama.cpp/ggml/include/*.h thirdparty/llama.cpp/build/include/
 
       - name: Build the app
         run: |
