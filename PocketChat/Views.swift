@@ -445,6 +445,7 @@ struct ModelsView: View {
 
 struct SettingsView: View {
     @EnvironmentObject var store: ChatStore
+    @State private var showingFolderPicker = false
 
     private var backgroundBinding: Binding<BackgroundPreset> {
         Binding(
@@ -476,8 +477,9 @@ struct SettingsView: View {
                     }
                 }
                 Section("iCloud backup") {
-                    FolderPicker { url in store.linkICloudFolder(url) }
-                        .frame(height: 44)
+                    Button(store.iCloudLinked ? "Change backup folder" : "Choose backup folder") {
+                        showingFolderPicker = true
+                    }
                     if store.iCloudLinked {
                         Label("Linked. Chats save to that iCloud Drive folder and sync to your other iPhone.", systemImage: "checkmark.icloud")
                             .font(.footnote)
@@ -527,6 +529,9 @@ struct SettingsView: View {
             }
             .navigationTitle("Settings")
             .onChange(of: store.settings) { _ in store.saveSettings() }
+            .sheet(isPresented: $showingFolderPicker) {
+                FolderPicker { url in store.linkICloudFolder(url) }
+            }
         }
     }
 }
