@@ -8,6 +8,12 @@ name: Build IPA
 # Changes: capture the cmake configure stage into llama-build.log too, and on failure
 # commit the log tail to the repo as ci-debug-log.txt instead of opening an issue.
 # Commits whose message starts [ci-debug] skip the build job, so this cannot loop.
+# 23 Dec 00:31 GMT: run 51205931070 failed again; the committed ci-debug-log.txt showed
+# the llama.cpp CLI app target (llama-app) still compiling and missing its generated
+# headers ('server-common.h', 'build-info.h'). LLAMA_BUILD_TOOLS=OFF does not turn that
+# target off. Changes: add -DLLAMA_BUILD_APP=OFF, disable the BLAS/Accelerate backends
+# (nothing needs them and the Accelerate framework was not in the app link line), and
+# exclude common/vendor static libs from the app link line.
 
 on:
   push:
@@ -45,10 +51,13 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_SHARED_LIBS=OFF \
             -DGGML_METAL=OFF \
+            -DGGML_BLAS=OFF \
+            -DGGML_ACCELERATE=OFF \
             -DLLAMA_BUILD_EXAMPLES=OFF \
             -DLLAMA_BUILD_TESTS=OFF \
             -DLLAMA_BUILD_SERVER=OFF \
             -DLLAMA_BUILD_TOOLS=OFF \
+            -DLLAMA_BUILD_APP=OFF \
             -DLLAMA_CURL=OFF \
             2>&1 | tee ../../llama-build.log
           cmake --build build-ios --config Release -j$(sysctl -n hw.ncpu) -- CODE_SIGNING_ALLOWED=NO 2>&1 | tee -a ../../llama-build.log
@@ -69,7 +78,7 @@ jobs:
 
       - name: Write link settings
         run: |
-          LIBS=$(find thirdparty/llama.cpp/build-ios -name 'lib*.a' | sed 's#^#"$(PROJECT_DIR)/#; s#$#"#' | tr '\n' ' ')
+          LIBS=$(find thirdparty/llama.cpp/build-ios -name 'lib*.a' ! -path '*/common/*' ! -path '*/vendor/*' | sed 's#^#"$(PROJECT_DIR)/#; s#$#"#' | tr '\n' ' ')
           printf 'OTHER_LDFLAGS = %s -lc++\n' "$LIBS" > ios-libs.xcconfig
           cat ios-libs.xcconfig
 
