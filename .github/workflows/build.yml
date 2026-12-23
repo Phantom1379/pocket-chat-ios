@@ -1,4 +1,5 @@
 name: Build IPA
+# 23 Dec 23:56: retry, run 39 queued out on macOS arm64 runner capacity (no step ran).
 # 23 Dec 21:05: run 37 got the whole llama.cpp configure to succeed but found NO .a files
 # anywhere under build/. Root cause: the llama.cpp step only ran 'cmake -B build'
 # (configure) and never 'cmake --build'. Now the step chains the real build after
