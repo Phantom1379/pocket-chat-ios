@@ -1,5 +1,8 @@
 name: Build IPA
-# 23 Dec 20:30: retry, run 36 queued out on macOS arm64 runner capacity (no step ran).
+# 23 Dec 21:05: run 37 got the whole llama.cpp configure to succeed but found NO .a files
+# anywhere under build/. Root cause: the llama.cpp step only ran 'cmake -B build'
+# (configure) and never 'cmake --build'. Now the step chains the real build after
+# configure, appending to the same llama-build.log.
 # 23 Dec 20:10: run 34 got a real step further: the llama.cpp iOS cmake build SUCCEEDED,
 # but 'Write iOS libs config' failed. The step searched only build/src and build/ggml/src
 # for libllama.a / libggml*.a; llama.cpp v1.2.0 redirects static library outputs (the .a
@@ -94,6 +97,9 @@ jobs:
             -DLLAMA_CURL=OFF \
             -DBUILD_SHARED_LIBS=OFF \
           ) 2>&1 | tee llama-build.log || STATUS=$?
+          if [ -z "$STATUS" ]; then
+            (cmake --build build -j "$(sysctl -n hw.ncpu)") 2>&1 | tee -a llama-build.log || STATUS=$?
+          fi
           if [ -n "$STATUS" ] && [ "$STATUS" -ne 0 ]; then
             echo "::error::llama.cpp iOS cmake build failed (exit $STATUS)"
             grep -E "CMake Error|error:|Error [0-9]|FAILED" llama-build.log | sort -u | head -12 | while IFS= read -r line; do
