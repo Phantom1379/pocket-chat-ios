@@ -301,7 +301,7 @@ final class ChatStore: ObservableObject {
                     await MainActor.run { self.imageProgressText = "Drawing\u{2026}" }
                     let prompt = scenePrompt
                     let cg = try await Task.detached(priority: .userInitiated) {
-                        try self.imageGen.generate(prompt: prompt)
+                        try await self.imageGen.generate(prompt: prompt)
                     }.value
                     image = UIImage(cgImage: cg)
                 } else {
