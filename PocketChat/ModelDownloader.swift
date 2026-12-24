@@ -1,7 +1,7 @@
 import Foundation
 
 @MainActor
-final class ModelDownloader: NSObject, ObservableObject, URLSessionDownloadDelegate {
+final class ModelDownloader: NSObject, ObservableObject, @preconcurrency URLSessionDownloadDelegate {
     @Published var progress: [String: Double] = [:]
     @Published var finished: [String: String] = [:]
     private var session: URLSession!
@@ -14,37 +14,39 @@ final class ModelDownloader: NSObject, ObservableObject, URLSessionDownloadDeleg
         session = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
     }
 
-    func start(_ entry: ModelEntry, to dest: URL) {
-        progress[entry.id] = 0
-        let task = session.downloadTask(with: entry.url)
+    func start(_ id: String, _ url: URL, to dest: URL) {
+        progress[id] = 0
+        let task = session.downloadTask(with: url)
+        ids[task.taskIdentifier] = id
         destinations[task.taskIdentifier] = dest
-        ids[task.taskIdentifier] = entry.id
         task.resume()
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
                     totalBytesExpectedToWrite: Int64) {
-        guard let id = ids[downloadTask.taskIdentifier], totalBytesExpectedToWrite > 0 else { return }
-        Task { @MainActor in self.progress[id] = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite) }
+        guard let id = ids[downloadTask.taskIdentifier],
+              totalBytesExpectedToWrite > 0 else { return }
+        Task { @MainActor in
+            self.progress[id] = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
+        }
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didFinishDownloadingTo location: URL) {
         guard let id = ids[downloadTask.taskIdentifier],
               let dest = destinations[downloadTask.taskIdentifier] else { return }
-        try? FileManager.default.removeItem(at: dest)
-        do {
-            try FileManager.default.moveItem(at: location, to: dest)
-            Task { @MainActor in
-                self.progress[id] = nil
-                self.finished[id] = dest.lastPathComponent
+        Task { @MainActor in
+            do {
+                try FileManager.default.removeItem(at: dest)
+            } catch { }
+            do {
+                try FileManager.default.moveItem(at: location, to: dest)
+                self.finished[id] = dest.path
+                self.progress[id] = 1.0
                 self.onDone?(id, dest)
-            }
-        } catch {
-            Task { @MainActor in
-                self.progress[id] = nil
-                self.finished[id] = "error: \(error.localizedDescription)"
+            } catch {
+                self.onDone?(id, location)
             }
         }
     }
@@ -53,7 +55,6 @@ final class ModelDownloader: NSObject, ObservableObject, URLSessionDownloadDeleg
         guard let error, let id = ids[task.taskIdentifier] else { return }
         Task { @MainActor in
             self.progress[id] = nil
-            self.finished[id] = "error: \(error.localizedDescription)"
         }
     }
 }

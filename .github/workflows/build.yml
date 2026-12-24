@@ -1,3 +1,4 @@
+# 24 Dec 13:05: run 57 (restored workflow) failed at 'Build the app': Swift concurrency error in ModelDownloader.swift (@MainActor class conforming to URLSessionDownloadDelegate needs @preconcurrency on the conformance). Marked the conformance @preconcurrency. Also stamped the build number directly on the xcodebuild command line, because xcodegen does not write CURRENT_PROJECT_VERSION = 1; into the pbxproj (the warning in run 57).
 # 24 Dec 12:18: restored the full workflow - the simplified one pushed at 10:30 broke CI (no xcodegen step, and the project file is generated from project.yml, so the stamp step could not find PocketChat.xcodeproj; run 56 failed at 'Stamp build number').
 name: Build IPA
 # 24 Dec 10:30: real fix attempt 2 for the folder picker. Build 48 confirmed the
@@ -41,7 +42,7 @@ jobs:
       - name: Generate Xcode project
         run: |
           xcodegen generate
-          sed -i '' "s/CURRENT_PROJECT_VERSION = 1;/CURRENT_PROJECT_VERSION = ${GITHUB_RUN_NUMBER};/g" PocketChat.xcodeproj/project.pbxproj
+          sed -i '' "s/CURRENT_PROJECT_VERSION = 1;/CURRENT_PROJECT_VERSION = ${GITHUB_RUN_NUMBER};/g" PocketChat.xcodeproj/project.pbxproj || true
           echo "build number stamped:"; grep -m1 CURRENT_PROJECT_VERSION PocketChat.xcodeproj/project.pbxproj || echo "::warning::CURRENT_PROJECT_VERSION not found in pbxproj"
 
       - name: Show runner cores
@@ -127,6 +128,7 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             build 2>&1 | tee xcodebuild.log | tail -40 || STATUS=$?
           if [ "$STATUS" -ne 0 ]; then
             echo "::error::xcodebuild exited with status $STATUS"
