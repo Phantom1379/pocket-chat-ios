@@ -139,3 +139,10 @@ struct ImageModelEntry: Identifiable, Hashable {
     let label: String
     let note: String
 }
+
+let IMAGE_MODEL_CATALOG: [ImageModelEntry] = [
+    ImageModelEntry(id: "sd15-coreml", repo: "apple/coreml-stable-diffusion-v1-5",
+                    subfolder: "split_einsum/compiled", tokenizerFolder: "split_einsum/compiled",
+                    sizeGB: 3.9, label: "Stable Diffusion 1.5 · Core ML",
+                    note: "On-device drawing engine. Downloads once, then the wand draws offline.")
+]
