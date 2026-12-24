@@ -27,26 +27,23 @@ struct RootView: View {
 
 struct ChatsView: View {
     @EnvironmentObject var store: ChatStore
+    @Environment(\.horizontalSizeClass) private var hSize
     @State private var path: [String] = []
+    @State private var selectedID: String?
+
     var body: some View {
+        if hSize == .regular {
+            splitChats
+        } else {
+            stackedChats
+        }
+    }
+
+    // Compact width (portrait iPhone, Duo outer display): one column, push navigation.
+    private var stackedChats: some View {
         NavigationStack(path: $path) {
             List {
-                ForEach(store.chats) { chat in
-                    NavigationLink(value: chat.id) {
-                        HStack(spacing: 10) {
-                            if let p = store.persona(byID: chat.characterID) {
-                                Text(p.emoji).font(.title3)
-                            }
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(chat.title).lineLimit(1)
-                                Text(chat.messages.last?.content ?? "")
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .font(.footnote)
-                            }
-                        }
-                    }
-                }
+                ForEach(store.chats) { chat in chatRow(chat) }
                 .onDelete { indexes in
                     for i in indexes { store.deleteChat(store.chats[i].id) }
                 }
@@ -57,6 +54,53 @@ struct ChatsView: View {
                 Button {
                     path.append(store.newChat())
                 } label: { Image(systemName: "square.and.pencil") }
+            }
+        }
+    }
+
+    // Regular width (Duo inner display): the chat list sits beside the open chat.
+    private var splitChats: some View {
+        NavigationSplitView {
+            List(selection: $selectedID) {
+                ForEach(store.chats) { chat in
+                    chatRow(chat).tag(chat.id)
+                }
+                .onDelete { indexes in
+                    for i in indexes { store.deleteChat(store.chats[i].id) }
+                    if let id = selectedID, store.chat(byID: id) == nil { selectedID = store.chats.first?.id }
+                }
+            }
+            .navigationTitle("Chats")
+            .toolbar {
+                Button {
+                    selectedID = store.newChat()
+                } label: { Image(systemName: "square.and.pencil") }
+            }
+        } detail: {
+            if let id = selectedID, store.chat(byID: id) != nil {
+                ChatView(chatID: id)
+            } else {
+                ContentUnavailableView("No chat selected",
+                                       systemImage: "bubble.left.and.bubble.right",
+                                       description: Text("Pick a chat from the list, or start a new one."))
+            }
+        }
+        .onAppear {
+            if selectedID == nil { selectedID = store.chats.first?.id }
+        }
+    }
+
+    private func chatRow(_ chat: Chat) -> some View {
+        HStack(spacing: 10) {
+            if let p = store.persona(byID: chat.characterID) {
+                Text(p.emoji).font(.title3)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(chat.title).lineLimit(1)
+                Text(chat.messages.last?.content ?? "")
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .font(.footnote)
             }
         }
     }
@@ -77,20 +121,20 @@ struct ChatView: View {
                         LazyVStack(alignment: .leading, spacing: 10) {
                             if let chat {
                                 ForEach(chat.messages) { m in
-                                    Bubble(m: m, maxWidth: geo.size.width * 0.84)
+                                    Bubble(m: m, maxWidth: min(geo.size.width * 0.84, 520))
                                 }
                             }
                             if store.imageChatID == chatID && store.drawingImage {
                                 Bubble(m: ChatMessage(id: "drawing", role: "assistant",
-                                                      content: store.imageProgressText.isEmpty ? "Drawing…" : store.imageProgressText),
-                                       maxWidth: geo.size.width * 0.84)
+                                                      content: store.imageProgressText.isEmpty ? "Drawing\u{2026}" : store.imageProgressText),
+                                       maxWidth: min(geo.size.width * 0.84, 520))
                                     .id("stream-bubble")
                             }
                             if store.streamingChatID == chatID && (store.streaming || store.loadingModel) {
                                 Bubble(m: ChatMessage(id: "stream", role: "assistant",
-                                                      content: store.loadingModel ? "Loading the model…" :
-                                                        (store.streamingText.isEmpty ? "…" : store.streamingText)),
-                                       maxWidth: geo.size.width * 0.84)
+                                                      content: store.loadingModel ? "Loading the model\u{2026}" :
+                                                        (store.streamingText.isEmpty ? "\u{2026}" : store.streamingText)),
+                                       maxWidth: min(geo.size.width * 0.84, 520))
                                     .id("stream-bubble")
                             }
                             Color.clear.frame(height: 1).id("bottom-anchor")
@@ -544,3 +588,4 @@ struct SettingsView: View {
         }
     }
 }
+
