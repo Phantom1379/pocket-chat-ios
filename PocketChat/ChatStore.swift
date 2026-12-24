@@ -245,7 +245,9 @@ final class ChatStore: ObservableObject {
     }
 
     // MARK: image generation
-    private func decideImageRoute() -> ChatMode {
+    // The image route for the Draw tab and the chat wand alike: on-device when the
+    // Core ML engine is loaded (or offline is forced), otherwise the online engine.
+    func decideImageRoute() -> ChatMode {
         switch settings.imageMode {
         case .offline: return .offline
         case .online: return .online
@@ -253,6 +255,39 @@ final class ChatStore: ObservableObject {
             if imageGen.loadedFolder != nil { return .offline }
             return .online
         }
+    }
+
+    // MARK: prompt refinement for image generation
+    // Turns a rough idea into a prompt an image model understands: subject, setting,
+    // lighting, colour and mood, art style, camera angle. On-device model first, then
+    // the online fallback; with neither, a fixed quality block is appended so the
+    // idea at least carries style and lighting guidance.
+    func refinePrompt(_ raw: String) async -> String {
+        let idea = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !idea.isEmpty else { return raw }
+        let sys = ("You rewrite the user's idea into ONE image-generation prompt. Keep their subject and intent, "
+                 + "then add concrete visual detail: subject and pose, setting, lighting, colours and mood, "
+                 + "art style, camera angle. Short vivid phrases separated by commas. No preamble, no quotes, "
+                 + "no commentary. Reply with the prompt only, under 80 words.")
+        let msgs: [(String, String)] = [("system", sys), ("user", idea)]
+        do {
+            var out = ""
+            if llama.loadedPath != nil {
+                let template = MODEL_CATALOG.first { $0.file == settings.loadedModelFile }?.template ?? "chatml"
+                out = try await Task.detached(priority: .userInitiated) {
+                    try self.llama.complete(messages: msgs, template: template, temperature: 0.7, maxTokens: 140,
+                                            onDelta: { _ in })
+                }.value
+            } else if !settings.onlineKey.isEmpty {
+                out = try await completeOnline(msgs)
+            }
+            out = out.trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+                .replacingOccurrences(of: "\n", with: ", ")
+            if !out.isEmpty { return String(out.prefix(900)) }
+        } catch { }
+        let base = idea.hasSuffix(".") ? String(idea.dropLast()) : idea
+        return base + ", highly detailed, sharp focus, dramatic lighting, vivid colours, 4k"
     }
 
     func sendImage(chatID: String) {
