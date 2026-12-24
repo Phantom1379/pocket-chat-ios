@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import UIKit
 
 @main
 struct PocketChatApp: App {
@@ -569,23 +570,65 @@ struct SettingsView: View {
                     Text("Chats live on this phone and in your iCloud Drive folder. Nothing leaves the device except messages to the online endpoints you configure.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                    Text("Build \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?")")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
             }
             .navigationTitle("Settings")
             .onChange(of: store.settings) { _ in store.saveSettings() }
-            .fileImporter(isPresented: $showingFolderPicker,
-                          allowedContentTypes: [.folder],
-                          allowsMultipleSelection: false) { result in
-                switch result {
-                case .success(let urls):
-                    if let u = urls.first { store.linkICloudFolder(u) }
-                case .failure(let e):
-                    if (e as NSError).code != NSUserCancelledError {
-                        store.syncNote = "Folder picker error: \(e.localizedDescription)"
-                    }
+            .sheet(isPresented: $showingFolderPicker) {
+                FolderPicker { url in
+                    store.syncNote = "Picked folder: \(url.lastPathComponent)"
+                    store.linkICloudFolder(url)
+                } onCancel: {
+                    store.syncNote = "Folder pick cancelled"
                 }
             }
         }
     }
 }
 
+// UIKit folder picker: SwiftUI's fileImporter on iOS 27.1 lights up Open but never
+// hands the picked folder back to the app (no dismissal, no callback). This wraps
+// UIDocumentPickerViewController directly and implements BOTH delegate callbacks
+// (singular and plural) so the commit always lands, and reports cancellation too.
+struct FolderPicker: UIViewControllerRepresentable {
+    var onPick: (URL) -> Void
+    var onCancel: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onPick: onPick, onCancel: onCancel)
+    }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
+        picker.allowsMultipleSelection = false
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onPick: (URL) -> Void
+        let onCancel: () -> Void
+
+        init(onPick: @escaping (URL) -> Void, onCancel: @escaping () -> Void) {
+            self.onPick = onPick
+            self.onCancel = onCancel
+        }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            if let u = urls.first { onPick(u) }
+        }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentAt url: URL) {
+            onPick(url)
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            onCancel()
+        }
+    }
+}

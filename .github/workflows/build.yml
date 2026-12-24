@@ -1,4 +1,10 @@
 name: Build IPA
+# 24 Dec 10:30: real fix attempt 2 for the folder picker. Build 48 confirmed the
+# Info.plist keys landed (Open now enables), but Open still never commits: SwiftUI's
+# fileImporter on iOS 27.1 takes the tap and keeps the sheet up. Views.swift now wraps
+# UIDocumentPickerViewController directly (both delegate callbacks + cancel reported)
+# and Settings shows the build number; the workflow stamps the GitHub run number into
+# CURRENT_PROJECT_VERSION so every build is identifiable on the phone.
 # 24 Dec 10:00: run 47 dropped by the hosted runner pool again (third consecutive
 # queue-out, no step ran). Comment-only retry of the same tree.
 # 24 Dec 09:30: runs 45 and 46 were both dropped by the hosted runner pool
@@ -73,7 +79,10 @@ jobs:
         run: brew install xcodegen
 
       - name: Generate Xcode project
-        run: xcodegen generate
+        run: |
+          xcodegen generate
+          sed -i '' "s/CURRENT_PROJECT_VERSION = 1;/CURRENT_PROJECT_VERSION = ${GITHUB_RUN_NUMBER};/g" PocketChat.xcodeproj/project.pbxproj
+          echo "build number stamped:"; grep -m1 CURRENT_PROJECT_VERSION PocketChat.xcodeproj/project.pbxproj || echo "::warning::CURRENT_PROJECT_VERSION not found in pbxproj"
 
       - name: Show runner cores
         run: sysctl -n hw.ncpu
