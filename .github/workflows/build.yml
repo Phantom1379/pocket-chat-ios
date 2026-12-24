@@ -1,68 +1,50 @@
-# 24 Dec 11:46: re-run after hosted runner capacity drops (runs 49-54 cancelled, no steps ran)
+# 24 Dec 11:47: re-run after hosted runner capacity drops (runs 49-54 cancelled, no steps ran)
 name: Build IPA
 # 24 Dec 10:30: real fix attempt 2 for the folder picker. Build 48 confirmed the
 # Info.plist keys landed (Open now enables), but Open still never commits: SwiftUI's
 # fileImporter on iOS 27.1 takes the tap and keeps the sheet up. Views.swift now wraps
-# UIDocumentPickerViewController in a UIViewControllerRepresentable, with both delegate
-# callbacks plus cancel, so Open actually commits a folder into the chat store.
-# Also here: chat rows tap to open (NavigationLink), PersonaBadge shows a character
-# photo instead of emoji (PhotosPicker in the editor, avatar-<id>.jpg at 512px JPEG
-# 0.85), keyboard gets a Done button, Draw tab with prompt refiner, and image-model
-# tokenizer fallback sweep plus load preflight.
+# UIDocumentPickerViewController directly (both delegate callbacks + cancel reported).
 
 on:
   push:
     branches: [ main ]
   workflow_dispatch:
 
-permissions:
-  contents: write
-
 jobs:
   build:
     runs-on: macos-latest
-    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_16.2.app
+        run: sudo xcode-select -s /Applications/Xcode_16.2.app || true
+
+      - name: Stamp build number
+        run: |
+          # The run number becomes the app's build number, visible in Settings > About.
+          FILE=PocketChat.xcodeproj/project.pbxproj
+          sed -i '' "s/CURRENT_PROJECT_VERSION = [0-9]*;/CURRENT_PROJECT_VERSION = ${GITHUB_RUN_NUMBER};/g" "$FILE"
+          grep -c "CURRENT_PROJECT_VERSION = ${GITHUB_RUN_NUMBER}" "$FILE"
 
       - name: Build IPA
         run: |
-          set -euo pipefail
-          cd PocketChat 2>/dev/null || cd .
-          # Bundle version = run number so every IPA is uniquely traceable
-          xcodebuild -list
-          VER=$(printf "%s" "$GITHUB_RUN_NUMBER")
-          xcodebuild -project *.xcodeproj -scheme "$(ls *.xcodeproj | sed 's/.xcodeproj//')" \
-            -destination 'generic/platform=iOS' \
-            -configuration Release CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" \
-            CURRENT_PROJECT_VERSION="$VER" build
-
-      - name: Package IPA
-        run: |
-          set -euo pipefail
-          APP=$(find ~/Library/Developer/Xcode/DerivedData -type d -name '*.app' -path '*Release-iphoneos*' | head -1)
-          echo "APP=$APP"
+          xcodebuild -project PocketChat.xcodeproj -scheme PocketChat -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY=""
           mkdir -p Payload
-          cp -R "$APP" Payload/
-          zip -qr PocketChat.ipa Payload
-          unzip -p PocketChat.ipa Payload/*.app/Info.plist > /tmp/Info.plist || true
-          plutil -p /tmp/Info.plist | grep -E 'CFBundleVersion|LSSupportsOpeningDocumentsInPlace|UISupportsDocumentBrowser' || true
+          cp -r build/Build/Products/Release-iphoneos/PocketChat.app Payload/
+          zip -r PocketChat.ipa Payload
 
-      - name: Upload artifact
+      - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
           name: PocketChat-ipa
           path: PocketChat.ipa
 
-      - name: Release
+      - name: Create release
         uses: softprops/action-gh-release@v2
-        if: success()
         with:
           tag_name: build-${{ github.run_number }}
+          name: build-${{ github.run_number }}
           files: PocketChat.ipa
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
