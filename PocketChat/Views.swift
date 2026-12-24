@@ -1,6 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 import UIKit
+import PhotosUI
 
 @main
 struct PocketChatApp: App {
@@ -27,6 +28,28 @@ struct RootView: View {
     }
 }
 
+// Character badge: their photo when they have one, the emoji otherwise.
+struct PersonaBadge: View {
+    var persona: Persona?
+    var size: CGFloat = 36
+
+    var body: some View {
+        if let p = persona, let file = p.avatar,
+           let ui = UIImage(contentsOfFile: ChatStore.resolveImageDir().appendingPathComponent(file).path) {
+            Image(uiImage: ui)
+                .resizable()
+                .scaledToFill()
+                .frame(width: size, height: size)
+                .clipShape(Circle())
+        } else {
+            let emoji = persona?.emoji ?? ""
+            Text(emoji.isEmpty ? "🙂" : emoji)
+                .font(.system(size: size * 0.6))
+                .frame(width: size, height: size)
+        }
+    }
+}
+
 struct ChatsView: View {
     @EnvironmentObject var store: ChatStore
     @Environment(\.horizontalSizeClass) private var hSize
@@ -45,7 +68,9 @@ struct ChatsView: View {
     private var stackedChats: some View {
         NavigationStack(path: $path) {
             List {
-                ForEach(store.chats) { chat in chatRow(chat) }
+                ForEach(store.chats) { chat in
+                    NavigationLink(value: chat.id) { chatRow(chat) }
+                }
                 .onDelete { indexes in
                     for i in indexes { store.deleteChat(store.chats[i].id) }
                 }
@@ -94,9 +119,7 @@ struct ChatsView: View {
 
     private func chatRow(_ chat: Chat) -> some View {
         HStack(spacing: 10) {
-            if let p = store.persona(byID: chat.characterID) {
-                Text(p.emoji).font(.title3)
-            }
+            PersonaBadge(persona: store.persona(byID: chat.characterID))
             VStack(alignment: .leading, spacing: 3) {
                 Text(chat.title).lineLimit(1)
                 Text(chat.messages.last?.content ?? "")
@@ -114,6 +137,14 @@ struct ChatView: View {
     @State private var draft = ""
 
     private var chat: Chat? { store.chat(byID: chatID) }
+    private var persona: Persona? {
+        guard let chat else { return nil }
+        return store.persona(byID: chat.characterID)
+    }
+    private var assistantAvatar: UIImage? {
+        guard let file = persona?.avatar else { return nil }
+        return UIImage(contentsOfFile: ChatStore.resolveImageDir().appendingPathComponent(file).path)
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -123,20 +154,24 @@ struct ChatView: View {
                         LazyVStack(alignment: .leading, spacing: 10) {
                             if let chat {
                                 ForEach(chat.messages) { m in
-                                    Bubble(m: m, maxWidth: min(geo.size.width * 0.84, 520))
+                                    Bubble(m: m,
+                                           maxWidth: min(geo.size.width * 0.84, 520),
+                                           avatar: m.role == "user" ? nil : assistantAvatar)
                                 }
                             }
                             if store.imageChatID == chatID && store.drawingImage {
                                 Bubble(m: ChatMessage(id: "drawing", role: "assistant",
                                                       content: store.imageProgressText.isEmpty ? "Drawing\u{2026}" : store.imageProgressText),
-                                       maxWidth: min(geo.size.width * 0.84, 520))
+                                       maxWidth: min(geo.size.width * 0.84, 520),
+                                       avatar: assistantAvatar)
                                     .id("stream-bubble")
                             }
                             if store.streamingChatID == chatID && (store.streaming || store.loadingModel) {
                                 Bubble(m: ChatMessage(id: "stream", role: "assistant",
                                                       content: store.loadingModel ? "Loading the model\u{2026}" :
                                                         (store.streamingText.isEmpty ? "\u{2026}" : store.streamingText)),
-                                       maxWidth: min(geo.size.width * 0.84, 520))
+                                       maxWidth: min(geo.size.width * 0.84, 520),
+                                       avatar: assistantAvatar)
                                     .id("stream-bubble")
                             }
                             Color.clear.frame(height: 1).id("bottom-anchor")
@@ -192,15 +227,31 @@ struct ChatView: View {
         }
         .navigationTitle(chat?.title ?? "Chat")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                }
+            }
+        }
     }
 }
 
 struct Bubble: View {
     let m: ChatMessage
     var maxWidth: CGFloat
+    var avatar: UIImage? = nil
     var body: some View {
-        HStack {
+        HStack(alignment: .bottom, spacing: 8) {
             if m.role == "user" { Spacer(minLength: 12) }
+            if m.role != "user", let avatar {
+                Image(uiImage: avatar)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 30, height: 30)
+                    .clipShape(Circle())
+            }
             VStack(alignment: .leading, spacing: 6) {
                 if let name = m.image,
                    let ui = UIImage(contentsOfFile: ChatStore.resolveImageDir().appendingPathComponent(name).path) {
@@ -255,7 +306,7 @@ struct CharactersView: View {
                                 path.append(store.newChat(for: p))
                             } label: {
                                 HStack(spacing: 12) {
-                                    Text(p.emoji.isEmpty ? "🙂" : p.emoji).font(.system(size: 32))
+                                    PersonaBadge(persona: p, size: 40)
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(p.name).font(.headline).foregroundStyle(.primary)
                                         if !p.personality.isEmpty {
@@ -299,6 +350,9 @@ struct CharacterEditor: View {
     @State private var about: String
     @State private var personality: String
     @State private var greeting: String
+    @State private var avatarItem: PhotosPickerItem?
+    @State private var newAvatar: UIImage?
+    @State private var removeAvatar = false
 
     init(character: Persona?) {
         self.original = character
@@ -314,6 +368,22 @@ struct CharacterEditor: View {
         NavigationStack {
             Form {
                 Section("Character") {
+                    HStack(spacing: 14) {
+                        avatarPreview
+                        VStack(alignment: .leading, spacing: 6) {
+                            PhotosPicker(selection: $avatarItem, matching: .images) {
+                                Label("Choose photo", systemImage: "photo.on.rectangle")
+                            }
+                            if newAvatar != nil || original?.avatar != nil {
+                                Button("Remove photo", role: .destructive) {
+                                    newAvatar = nil
+                                    removeAvatar = true
+                                }
+                                .font(.footnote)
+                            }
+                        }
+                        Spacer()
+                    }
                     TextField("Name", text: $name)
                     TextField("Emoji", text: $emoji)
                 }
@@ -327,6 +397,15 @@ struct CharacterEditor: View {
                     TextEditor(text: $greeting).frame(minHeight: 70)
                 }
             }
+            .onChange(of: avatarItem) { item in
+                guard let item else { return }
+                Task {
+                    if let data = try? await item.loadTransferable(type: Data.self),
+                       let img = UIImage(data: data) {
+                        await MainActor.run { newAvatar = img; removeAvatar = false }
+                    }
+                }
+            }
             .navigationTitle(original == nil ? "New character" : "Edit character")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -338,7 +417,37 @@ struct CharacterEditor: View {
                         .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    }
+                }
+            }
         }
+    }
+
+    @ViewBuilder
+    private var avatarPreview: some View {
+        if let img = newAvatar ?? loadedAvatar {
+            Image(uiImage: img)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 64, height: 64)
+                .clipShape(Circle())
+        } else {
+            ZStack {
+                Circle().fill(Color.purple.opacity(0.35))
+                Text(emoji.isEmpty ? "🙂" : emoji).font(.system(size: 30))
+            }
+            .frame(width: 64, height: 64)
+        }
+    }
+
+    private var loadedAvatar: UIImage? {
+        guard let file = original?.avatar else { return nil }
+        return UIImage(contentsOfFile: ChatStore.resolveImageDir().appendingPathComponent(file).path)
     }
 
     private func save() {
@@ -349,6 +458,21 @@ struct CharacterEditor: View {
         p.about = about
         p.personality = personality
         p.greeting = greeting
+        if removeAvatar {
+            if let old = p.avatar {
+                try? FileManager.default.removeItem(at: ChatStore.resolveImageDir().appendingPathComponent(old))
+            }
+            p.avatar = nil
+        }
+        if let img = newAvatar {
+            let dir = ChatStore.resolveImageDir()
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let file = "avatar-\(p.id).jpg"
+            if let data = img.downscaled(maxSide: 512).jpegData(compressionQuality: 0.85) {
+                try? data.write(to: dir.appendingPathComponent(file), options: .atomic)
+                p.avatar = file
+            }
+        }
         store.upsertPersona(p)
         dismiss()
     }
@@ -776,6 +900,19 @@ struct ImagesView: View {
                     error = "Draw failed: \(error.localizedDescription)"
                 }
             }
+        }
+    }
+}
+
+private extension UIImage {
+    func downscaled(maxSide: CGFloat) -> UIImage {
+        let longest = max(size.width, size.height)
+        guard longest > maxSide else { return self }
+        let scale = maxSide / longest
+        let newSize = CGSize(width: size.width * scale, height: size.height * scale)
+        let format = UIGraphicsImageRendererFormat.default()
+        return UIGraphicsImageRenderer(size: newSize, format: format).image { _ in
+            draw(in: CGRect(origin: .zero, size: newSize))
         }
     }
 }
