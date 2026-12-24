@@ -1,4 +1,6 @@
 name: Build IPA
+# 24 Dec 10:00: run 47 dropped by the hosted runner pool again (third consecutive
+# queue-out, no step ran). Comment-only retry of the same tree.
 # 24 Dec 09:30: runs 45 and 46 were both dropped by the hosted runner pool
 # ("job was not acquired ... even after multiple attempts") before any step ran.
 # Comment-only retry of the same tree (Info.plist in-place fix + toolbar labels).
