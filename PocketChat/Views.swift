@@ -20,6 +20,7 @@ struct RootView: View {
         TabView {
             ChatsView().tabItem { Label("Chats", systemImage: "bubble.left.and.bubble.right") }
             CharactersView().tabItem { Label("Characters", systemImage: "person.crop.circle") }
+            ImagesView().tabItem { Label("Draw", systemImage: "paintbrush.pointed") }
             ModelsView().tabItem { Label("Models", systemImage: "square.stack.3d.down.right") }
             SettingsView().tabItem { Label("Settings", systemImage: "gearshape") }
         }
@@ -425,7 +426,14 @@ struct ModelsView: View {
     @ViewBuilder
     private func imageRow(_ e: ImageModelEntry) -> some View {
         let folder = store.imageModelFolder()
-        let downloaded = FileManager.default.fileExists(atPath: folder.appendingPathComponent("TextEncoder.mlmodelc").path)
+        let fm = FileManager.default
+        // "Load" only when the download is actually complete (tokenizer files included);
+        // otherwise show Download, which resumes and keeps what is already there.
+        let downloaded = fm.fileExists(atPath: folder.appendingPathComponent("TextEncoder.mlmodelc").path)
+            && fm.fileExists(atPath: folder.appendingPathComponent("merges.txt").path)
+            && fm.fileExists(atPath: folder.appendingPathComponent("vocab.json").path)
+            && (fm.fileExists(atPath: folder.appendingPathComponent("Unet.mlmodelc").path)
+                || fm.fileExists(atPath: folder.appendingPathComponent("UnetChunk1.mlmodelc").path))
         HStack {
             VStack(alignment: .leading, spacing: 3) {
                 Text(e.label).font(.headline)
@@ -629,6 +637,145 @@ struct FolderPicker: UIViewControllerRepresentable {
 
         func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
             onCancel()
+        }
+    }
+}
+
+// MARK: Draw tab: standalone image generation with a prompt refiner.
+// Uses the same engines as the chat wand: the on-device Core ML pipeline when loaded,
+// otherwise the free online engine (or a custom OpenAI-style endpoint).
+struct ImagesView: View {
+    @EnvironmentObject var store: ChatStore
+    @State private var prompt = ""
+    @State private var busy = false
+    @State private var refining = false
+    @State private var status = ""
+    @State private var error: String?
+    @State private var shots: [UIImage] = []
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let err = error {
+                        Text(err).font(.footnote).foregroundStyle(.red)
+                    }
+                    if let first = shots.first {
+                        Image(uiImage: first)
+                            .resizable()
+                            .scaledToFit()
+                            .clipShape(RoundedRectangle(cornerRadius: 14))
+                            .frame(maxWidth: .infinity)
+                        HStack {
+                            ShareLink(item: Image(uiImage: first),
+                                      preview: SharePreview("Pocket Chat drawing", image: Image(uiImage: first))) {
+                                Label("Save or share", systemImage: "square.and.arrow.up")
+                            }
+                            .buttonStyle(.bordered)
+                            Spacer()
+                        }
+                    }
+                    TextField("Describe the picture", text: $prompt, axis: .vertical)
+                        .lineLimit(2...5)
+                        .padding(10)
+                        .background(Color(.secondarySystemBackground))
+                        .cornerRadius(14)
+                    HStack {
+                        Button {
+                            refine()
+                        } label: {
+                            Label("Refine prompt", systemImage: "wand.and.rays")
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(refining || busy || prompt.trimmingCharacters(in: .whitespaces).isEmpty)
+                        Spacer()
+                        Button {
+                            generate()
+                        } label: {
+                            Label("Draw", systemImage: "paintbrush.fill")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(busy || refining || prompt.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                    if refining {
+                        Text("Polishing the prompt\u{2026}").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if busy {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text(status.isEmpty ? "Drawing\u{2026}" : status)
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    if shots.count > 1 {
+                        Text("This session").font(.footnote).foregroundStyle(.secondary)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 10) {
+                                ForEach(shots.indices, id: \.self) { i in
+                                    Image(uiImage: shots[i])
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: 110, height: 110)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding()
+            }
+            .navigationTitle("Draw")
+        }
+    }
+
+    private func refine() {
+        let raw = prompt
+        refining = true
+        Task {
+            let better = await store.refinePrompt(raw)
+            await MainActor.run {
+                prompt = better
+                refining = false
+            }
+        }
+    }
+
+    private func generate() {
+        let p = prompt
+        busy = true
+        error = nil
+        status = "Drawing\u{2026}"
+        Task {
+            do {
+                var image: UIImage
+                if store.decideImageRoute() == .offline {
+                    let folder = store.imageModelFolder()
+                    await MainActor.run { status = "Loading the image engine\u{2026}" }
+                    _ = try await Task.detached { try store.imageGen.load(folder: folder) }.value
+                    await MainActor.run { status = "Drawing\u{2026}" }
+                    let cg = try await Task.detached(priority: .userInitiated) {
+                        try await store.imageGen.generate(prompt: p)
+                    }.value
+                    image = UIImage(cgImage: cg)
+                } else {
+                    image = try await OnlineImage.generate(
+                        prompt: p,
+                        base: store.settings.imageBase,
+                        model: store.settings.imageModel,
+                        key: store.settings.imageKey
+                    )
+                }
+                await MainActor.run {
+                    shots.insert(image, at: 0)
+                    busy = false
+                    status = ""
+                }
+            } catch {
+                await MainActor.run {
+                    busy = false
+                    error = "Draw failed: \(error.localizedDescription)"
+                }
+            }
         }
     }
 }

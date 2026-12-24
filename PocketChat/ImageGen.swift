@@ -46,6 +46,24 @@ final class ImageModelDownloader: ObservableObject {
                     }
                 }
 
+                // Fallback: if either tokenizer file is still missing (a rate-limited or
+                // reshaped API reply can come back as an empty list), sweep the whole repo
+                // for them instead of finishing the download without them. Without
+                // vocab.json and merges.txt the pipeline cannot load at all.
+                let hasVocab = files.contains { $0.path.hasSuffix("vocab.json") }
+                let hasMerges = files.contains { $0.path.hasSuffix("merges.txt") }
+                if !hasVocab || !hasMerges {
+                    let allURL = URL(string: "https://huggingface.co/api/models/\(entry.repo)/tree/main?recursive=true")!
+                    let (adata, _) = try await session.data(from: allURL)
+                    let alist = try JSONSerialization.jsonObject(with: adata) as? [[String: Any]] ?? []
+                    for item in alist {
+                        guard item["type"] as? String == "file" else { continue }
+                        let p = item["path"] as! String
+                        if !hasVocab && p.hasSuffix("vocab.json") { files.append((p, item["size"] as? Int ?? 0)) }
+                        if !hasMerges && p.hasSuffix("merges.txt") { files.append((p, item["size"] as? Int ?? 0)) }
+                    }
+                }
+
                 let total = Double(max(1, files.reduce(0) { $0 + $1.size }))
                 var done = 0.0
                 let base = "https://huggingface.co/\(entry.repo)/resolve/main/"
@@ -105,6 +123,20 @@ final class ImageGenService {
     private(set) var loadedFolder: String?
 
     func load(folder: URL) throws {
+        // Preflight: a partial download shows as "Load" otherwise, and Core ML reports
+        // it as a cryptic missing-file error. Name what is missing instead.
+        let fm = FileManager.default
+        var missing = ["vocab.json", "merges.txt", "TextEncoder.mlmodelc", "VAEDecoder.mlmodelc"].filter {
+            !fm.fileExists(atPath: folder.appendingPathComponent($0).path)
+        }
+        let unet = folder.appendingPathComponent("Unet.mlmodelc").path
+        let unetChunk = folder.appendingPathComponent("UnetChunk1.mlmodelc").path
+        if !fm.fileExists(atPath: unet) && !fm.fileExists(atPath: unetChunk) { missing.append("Unet") }
+        if !missing.isEmpty {
+            throw NSError(domain: "imagegen", code: 3, userInfo: [
+                NSLocalizedDescriptionKey: "Download incomplete (missing \(missing.joined(separator: ", "))). Tap Download to resume; it keeps what is already there."
+            ])
+        }
         let config = MLModelConfiguration()
         config.computeUnits = .cpuAndGPU
         let p = try StableDiffusionPipeline(
