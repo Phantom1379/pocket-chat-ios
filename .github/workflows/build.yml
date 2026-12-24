@@ -1,3 +1,4 @@
+# 24 Dec 16:21: build number still showed 1 in the IPA (Settings > About): the pbxproj stamp and the xcodebuild CURRENT_PROJECT_VERSION don't reach the Info.plist xcodegen writes (CFBundleVersion is a literal 1). Added a PlistBuddy Set on PocketChat/Info.plist right after xcodegen.
 # 24 Dec 13:05: run 57 (restored workflow) failed at 'Build the app': Swift concurrency error in ModelDownloader.swift (@MainActor class conforming to URLSessionDownloadDelegate needs @preconcurrency on the conformance). Marked the conformance @preconcurrency. Also stamped the build number directly on the xcodebuild command line, because xcodegen does not write CURRENT_PROJECT_VERSION = 1; into the pbxproj (the warning in run 57).
 # 24 Dec 12:18: restored the full workflow - the simplified one pushed at 10:30 broke CI (no xcodegen step, and the project file is generated from project.yml, so the stamp step could not find PocketChat.xcodeproj; run 56 failed at 'Stamp build number').
 name: Build IPA
@@ -43,6 +44,8 @@ jobs:
         run: |
           xcodegen generate
           sed -i '' "s/CURRENT_PROJECT_VERSION = 1;/CURRENT_PROJECT_VERSION = ${GITHUB_RUN_NUMBER};/g" PocketChat.xcodeproj/project.pbxproj || true
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $GITHUB_RUN_NUMBER" PocketChat/Info.plist
+          echo "plist build number:"; grep -A1 CFBundleVersion PocketChat/Info.plist | head -2
           echo "build number stamped:"; grep -m1 CURRENT_PROJECT_VERSION PocketChat.xcodeproj/project.pbxproj || echo "::warning::CURRENT_PROJECT_VERSION not found in pbxproj"
 
       - name: Show runner cores
