@@ -37,3 +37,4 @@ targets:
         LSSupportsOpeningDocumentsInPlace: true
         UISupportsDocumentBrowser: true
         ITSAppUsesNonExemptEncryption: false
+# CI retrigger after runner capacity cancellations (24 Dec)
