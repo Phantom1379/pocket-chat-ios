@@ -57,8 +57,6 @@ final class LlamaService {
                   maxTokens: Int = 512, isCancelled: @escaping () -> Bool = { false },
                   onDelta: @escaping (String) -> Void) throws -> String {
         guard let m = model, let c = ctx else { throw AppError.notLoaded }
-        // Fresh memory for every reply: without this, the previous turn's context
-        // leaks into the next answer and replies go wrong after the first message.
         if let mem = llama_get_memory(c) { llama_memory_clear(mem, true) }
 
         let vocab = llama_model_get_vocab(m)
@@ -66,7 +64,6 @@ final class LlamaService {
         let cap = min(maxTokens, max(64, budget / 4))
 
         var msgs = messages
-        // Trim old turns (never the system prompt) until prompt + reply fit the context.
         while msgs.count > 2,
               tokenCount(vocab, prompt(for: msgs, template: template)) + cap + 8 > budget,
               let drop = msgs.firstIndex(where: { $0.0 != "system" }) {
