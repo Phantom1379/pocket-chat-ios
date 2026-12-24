@@ -53,7 +53,7 @@ struct ChatsView: View {
             .toolbar {
                 Button {
                     path.append(store.newChat())
-                } label: { Image(systemName: "square.and.pencil") }
+                } label: { Label("New chat", systemImage: "square.and.pencil") }
             }
         }
     }
@@ -74,7 +74,7 @@ struct ChatsView: View {
             .toolbar {
                 Button {
                     selectedID = store.newChat()
-                } label: { Image(systemName: "square.and.pencil") }
+                } label: { Label("New chat", systemImage: "square.and.pencil") }
             }
         } detail: {
             if let id = selectedID, store.chat(byID: id) != nil {
@@ -276,7 +276,7 @@ struct CharactersView: View {
             .navigationTitle("Characters")
             .navigationDestination(for: String.self) { id in ChatView(chatID: id) }
             .toolbar {
-                Button { sheet = .new } label: { Image(systemName: "plus") }
+                Button { sheet = .new } label: { Label("New character", systemImage: "plus") }
             }
             .sheet(item: $sheet) { s in
                 switch s {
