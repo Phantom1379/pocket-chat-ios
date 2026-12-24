@@ -25,7 +25,6 @@ name: Build IPA
 # the cmake build targeted macOS, not iOS. Now building llama.cpp for iOS and
 # regenerating ios-libs.xcconfig from the built .a files before the app build.
 # 23 Dec 17:00: retry, run 26 queued out on macOS arm64 runner capacity (no step ran).
-# 23 Dec 16:20: retry after a third macOS arm64 runner-capacity queue-out (run 25, no step ran).
 # 23 Dec 15:45: retry after another macOS arm64 runner-capacity queue-out (run 23, no step ran).
 # 23 Dec 15:15: retry after a macOS arm64 runner-capacity queue-out (no step ran).
 # 23 Dec 14:22: app build now emits its real compiler errors as check-run
@@ -42,7 +41,9 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
+    # Xcode 27.1 stack: iOS 27.1 SDK builds the app edge to edge on the iPhone Duo
+    # inner display, and its split views and sheets adapt to the fold on their own.
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
 
