@@ -1,4 +1,7 @@
 name: Build IPA
+# 24 Dec 09:30: runs 45 and 46 were both dropped by the hosted runner pool
+# ("job was not acquired ... even after multiple attempts") before any step ran.
+# Comment-only retry of the same tree (Info.plist in-place fix + toolbar labels).
 # 24 Dec 01:50: run 44 was CANCELLED mid-job (runner lost the job, no step failed),
 # so the outer-display toolbar-label change never got a verdict. This comment-only
 # commit triggers a fresh run of the same tree.
