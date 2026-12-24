@@ -118,6 +118,9 @@ struct ModelEntry: Identifiable, Hashable {
 }
 
 let MODEL_CATALOG: [ModelEntry] = [
+    ModelEntry(id: "gemma4-e4b-heretic", repo: "igorls/gemma-4-E4B-it-heretic-GGUF",
+               file: "gemma-4-E4B-it-heretic-Q4_K_M.gguf", sizeGB: 5.3, template: "gemma",
+               label: "Gemma 4 · E4B Heretic", note: "Big 8B-class brain, much stronger than the 3B models, a bit slower. Chat only; drawings still come from the wand."),
     ModelEntry(id: "hermes3-3b", repo: "NousResearch/Hermes-3-Llama-3.2-3B-GGUF",
                file: "Hermes-3-Llama-3.2-3B.Q4_K_M.gguf", sizeGB: 2.0, template: "chatml",
                label: "Hermes 3 · 3B", note: "Uncensored by default, good all-rounder."),
