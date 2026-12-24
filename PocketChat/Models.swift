@@ -49,26 +49,36 @@ enum BackgroundPreset: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .midnight: return "Midnight Purple"
-        case .charcoal: return "Charcoal"
-        case .deepBlue: return "Deep Blue"
-        case .emerald: return "Emerald Night"
-        case .wine: return "Wine"
-        case .slate: return "Slate"
+        case .midnight: return "Midnight Velvet"
+        case .charcoal: return "Obsidian"
+        case .deepBlue: return "Starlight Indigo"
+        case .emerald: return "Emerald Dusk"
+        case .wine: return "Crimson Rose"
+        case .slate: return "Moonlit Slate"
         }
     }
     var colors: [Color] {
         switch self {
-        case .midnight: return [Color(red: 0.09, green: 0.06, blue: 0.15), Color(red: 0.17, green: 0.10, blue: 0.26)]
-        case .charcoal: return [Color(red: 0.07, green: 0.07, blue: 0.08), Color(red: 0.13, green: 0.13, blue: 0.15)]
-        case .deepBlue: return [Color(red: 0.04, green: 0.07, blue: 0.16), Color(red: 0.08, green: 0.14, blue: 0.27)]
-        case .emerald: return [Color(red: 0.04, green: 0.11, blue: 0.09), Color(red: 0.07, green: 0.20, blue: 0.16)]
-        case .wine: return [Color(red: 0.13, green: 0.05, blue: 0.08), Color(red: 0.22, green: 0.09, blue: 0.13)]
-        case .slate: return [Color(red: 0.10, green: 0.12, blue: 0.14), Color(red: 0.17, green: 0.20, blue: 0.23)]
+        case .midnight: return [Color(red: 0.08, green: 0.04, blue: 0.14), Color(red: 0.18, green: 0.07, blue: 0.28)]
+        case .charcoal: return [Color(red: 0.05, green: 0.05, blue: 0.07), Color(red: 0.12, green: 0.10, blue: 0.16)]
+        case .deepBlue: return [Color(red: 0.03, green: 0.06, blue: 0.16), Color(red: 0.08, green: 0.13, blue: 0.28)]
+        case .emerald: return [Color(red: 0.03, green: 0.10, blue: 0.09), Color(red: 0.07, green: 0.20, blue: 0.17)]
+        case .wine: return [Color(red: 0.14, green: 0.04, blue: 0.09), Color(red: 0.25, green: 0.08, blue: 0.16)]
+        case .slate: return [Color(red: 0.08, green: 0.10, blue: 0.14), Color(red: 0.16, green: 0.18, blue: 0.24)]
+        }
+    }
+    var accent: Color {
+        switch self {
+        case .midnight: return Color(red: 0.78, green: 0.45, blue: 1.0)
+        case .charcoal: return Color(red: 0.85, green: 0.45, blue: 0.82)
+        case .deepBlue: return Color(red: 0.42, green: 0.68, blue: 1.0)
+        case .emerald: return Color(red: 0.30, green: 0.88, blue: 0.68)
+        case .wine: return Color(red: 1.0, green: 0.42, blue: 0.62)
+        case .slate: return Color(red: 0.64, green: 0.72, blue: 1.0)
         }
     }
     var gradient: LinearGradient {
-        LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
+        LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 }
 
@@ -120,7 +130,7 @@ struct ModelEntry: Identifiable, Hashable {
 let MODEL_CATALOG: [ModelEntry] = [
     ModelEntry(id: "gemma4-e4b-heretic", repo: "igorls/gemma-4-E4B-it-heretic-GGUF",
                file: "gemma-4-E4B-it-heretic-Q4_K_M.gguf", sizeGB: 5.3, template: "gemma",
-               label: "Gemma 4 · E4B Heretic", note: "Big 8B-class brain, much stronger than the 3B models, a bit slower. Chat only; drawings still come from the wand."),
+               label: "Gemma 4 · E4B Heretic", note: "Rich roleplay & storytelling, uncensored Q4_K_M. Best on high-RAM devices."),
     ModelEntry(id: "hermes3-3b", repo: "NousResearch/Hermes-3-Llama-3.2-3B-GGUF",
                file: "Hermes-3-Llama-3.2-3B.Q4_K_M.gguf", sizeGB: 2.0, template: "chatml",
                label: "Hermes 3 · 3B", note: "Uncensored by default, good all-rounder."),

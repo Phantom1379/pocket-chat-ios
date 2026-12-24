@@ -1,35 +1,31 @@
 import Foundation
-import llama_cpp
 
 final class LlamaService {
-    static let shared = LlamaService()
-    private init() {}
-
     private var model: OpaquePointer?
     private var ctx: OpaquePointer?
     private(set) var loadedPath: String?
+    private var backendReady = false
 
     func load(path: String, context: Int32 = 4096) throws {
-        if loadedPath == path, model != nil, ctx != nil { return }
         unload()
+        if !backendReady { llama_backend_init(); backendReady = true }
         var mp = llama_model_default_params()
         mp.n_gpu_layers = 0
         guard let m = llama_model_load_from_file(path, mp) else { throw AppError.loadFailed }
-        model = m
         var cp = llama_context_default_params()
         cp.n_ctx = UInt32(context)
         cp.n_batch = 512
-        let cores = ProcessInfo.processInfo.processorCount
+        let cores = Int32(ProcessInfo.processInfo.activeProcessorCount)
         cp.n_threads = max(2, cores - 2)
         cp.n_threads_batch = cp.n_threads
-        let c = llama_init_from_model(m, cp)
+        var c = llama_init_from_model(m, cp)
         if c == nil, cp.n_ctx > 2048 {
             cp.n_ctx = 2048
-            ctx = llama_init_from_model(m, cp)
-        } else {
-            ctx = c
+            c = llama_init_from_model(m, cp)
         }
-        guard ctx != nil else { llama_model_free(m); model = nil; throw AppError.loadFailed }
+        guard let loaded = c else { llama_model_free(m); throw AppError.loadFailed }
+        model = m
+        ctx = loaded
         loadedPath = path
     }
 
@@ -42,24 +38,20 @@ final class LlamaService {
     private func prompt(for messages: [(String, String)], template: String) -> String {
         var p = ""
         if template == "gemma" {
+            // Gemma chat turn format (system prompt prepended into first user turn if present)
             var sys = ""
             var turns: [(String, String)] = []
             for (r, c) in messages {
-                if r == "system" { sys += (sys.isEmpty ? "" : "\n\n") + c } else { turns.append((r, c)) }
+                if r == "system" { sys = sys.isEmpty ? c : sys + "\n\n" + c }
+                else { turns.append((r, c)) }
             }
-            if !sys.isEmpty {
-                if let idx = turns.firstIndex(where: { $0.0 == "user" }) {
-                    let text = turns[idx].1
-                    turns[idx] = ("user", sys + "\n\n" + text)
-                } else {
-                    turns.insert(("user", sys), at: 0)
-                }
+            for (idx, (r, c)) in turns.enumerated() {
+                let role = (r == "assistant") ? "model" : "user"
+                let body = (idx == 0 && role == "user" && !sys.isEmpty) ? "\(sys)\n\n\(c)" : c
+                p += "<start_of_turn>\(role)\n\(body)<end_of_turn>\n"
             }
-            for (r, c) in turns { p += "<start_of_turn>\(r)\n\(c)<end_of_turn>\n" }
             p += "<start_of_turn>model\n"
-            return p
-        }
-        if template == "llama3" {
+        } else if template == "llama3" {
             for (r, c) in messages { p += "<|start_header_id|>\(r)<|end_header_id|>\n\n\(c)<|eot_id|>" }
             p += "<|start_header_id|>assistant<|end_header_id|>\n\n"
         } else {
