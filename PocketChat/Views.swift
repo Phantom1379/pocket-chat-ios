@@ -82,14 +82,14 @@ struct ChatView: View {
                             }
                             if store.imageChatID == chatID && store.drawingImage {
                                 Bubble(m: ChatMessage(id: "drawing", role: "assistant",
-                                                      content: store.imageProgressText.isEmpty ? "Drawing\u{2026}" : store.imageProgressText),
+                                                      content: store.imageProgressText.isEmpty ? "Drawing…" : store.imageProgressText),
                                        maxWidth: geo.size.width * 0.84)
                                     .id("stream-bubble")
                             }
                             if store.streamingChatID == chatID && (store.streaming || store.loadingModel) {
                                 Bubble(m: ChatMessage(id: "stream", role: "assistant",
-                                                      content: store.loadingModel ? "Loading the model\u{2026}" :
-                                                        (store.streamingText.isEmpty ? "\u{2026}" : store.streamingText)),
+                                                      content: store.loadingModel ? "Loading the model…" :
+                                                        (store.streamingText.isEmpty ? "…" : store.streamingText)),
                                        maxWidth: geo.size.width * 0.84)
                                     .id("stream-bubble")
                             }
@@ -529,29 +529,18 @@ struct SettingsView: View {
             }
             .navigationTitle("Settings")
             .onChange(of: store.settings) { _ in store.saveSettings() }
-            .sheet(isPresented: $showingFolderPicker) {
-                FolderPicker { url in store.linkICloudFolder(url) }
+            .fileImporter(isPresented: $showingFolderPicker,
+                          allowedContentTypes: [.folder],
+                          allowsMultipleSelection: false) { result in
+                switch result {
+                case .success(let urls):
+                    if let u = urls.first { store.linkICloudFolder(u) }
+                case .failure(let e):
+                    if (e as NSError).code != NSUserCancelledError {
+                        store.syncNote = "Folder picker error: \(e.localizedDescription)"
+                    }
+                }
             }
-        }
-    }
-}
-
-struct FolderPicker: UIViewControllerRepresentable {
-    var onPick: (URL) -> Void
-
-    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let p = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
-        p.delegate = context.coordinator
-        return p
-    }
-    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
-    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick) }
-
-    final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        let onPick: (URL) -> Void
-        init(onPick: @escaping (URL) -> Void) { self.onPick = onPick }
-        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            if let u = urls.first { onPick(u) }
         }
     }
 }

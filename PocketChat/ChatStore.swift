@@ -102,6 +102,8 @@ final class ChatStore: ObservableObject {
     }
 
     func linkICloudFolder(_ url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         do {
             let data = try url.bookmarkData()
             defaults.set(data, forKey: "icloud.folder.bookmark")
@@ -472,4 +474,3 @@ final class ChatStore: ObservableObject {
         return reply
     }
 }
-
