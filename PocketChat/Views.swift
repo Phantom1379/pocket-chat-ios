@@ -11,7 +11,7 @@ struct PocketChatApp: App {
             RootView()
                 .environmentObject(store)
                 .preferredColorScheme(.dark)
-                .tint(Color.purple)
+                .tint(Color(red: 0.68, green: 0.50, blue: 1.0))
         }
     }
 }
@@ -19,33 +19,71 @@ struct PocketChatApp: App {
 struct RootView: View {
     var body: some View {
         TabView {
-            ChatsView().tabItem { Label("Chats", systemImage: "bubble.left.and.bubble.right") }
-            CharactersView().tabItem { Label("Characters", systemImage: "person.crop.circle") }
-            ImagesView().tabItem { Label("Draw", systemImage: "paintbrush.pointed") }
-            ModelsView().tabItem { Label("Models", systemImage: "square.stack.3d.down.right") }
-            SettingsView().tabItem { Label("Settings", systemImage: "gearshape") }
+            ChatsView()
+                .tabItem { Label("Chats", systemImage: "bubble.left.and.bubble.right.fill") }
+            CharactersView()
+                .tabItem { Label("Characters", systemImage: "person.2.fill") }
+            ImagesView()
+                .tabItem { Label("Draw", systemImage: "sparkles") }
+            ModelsView()
+                .tabItem { Label("Models", systemImage: "square.stack.3d.up.fill") }
+            SettingsView()
+                .tabItem { Label("Settings", systemImage: "slider.horizontal.3") }
         }
     }
 }
 
-// Character badge: their photo when they have one, the emoji otherwise.
-struct PersonaBadge: View {
-    var persona: Persona?
-    var size: CGFloat = 36
+struct AmbientBackdrop: View {
+    let preset: BackgroundPreset
 
     var body: some View {
-        if let p = persona, let file = p.avatar,
-           let ui = UIImage(contentsOfFile: ChatStore.resolveImageDir().appendingPathComponent(file).path) {
+        ZStack {
+            preset.gradient
+            RadialGradient(
+                colors: [Color.white.opacity(0.06), Color.clear],
+                center: .topTrailing,
+                startRadius: 20,
+                endRadius: 520
+            )
+            RadialGradient(
+                colors: [Color.purple.opacity(0.12), Color.clear],
+                center: .bottomLeading,
+                startRadius: 40,
+                endRadius: 480
+            )
+        }
+        .ignoresSafeArea()
+    }
+}
+
+struct PersonaBadge: View {
+    var persona: Persona?
+    var size: CGFloat = 40
+
+    var body: some View {
+        if let file = persona?.avatar, let ui = ImageCache.shared.image(named: file) {
             Image(uiImage: ui)
                 .resizable()
                 .scaledToFill()
                 .frame(width: size, height: size)
                 .clipShape(Circle())
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
         } else {
             let emoji = persona?.emoji ?? ""
-            Text(emoji.isEmpty ? "🙂" : emoji)
-                .font(.system(size: size * 0.6))
-                .frame(width: size, height: size)
+            ZStack {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [Color.purple.opacity(0.45), Color.indigo.opacity(0.35)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                Text(emoji.isEmpty ? "✦" : emoji)
+                    .font(.system(size: size * 0.48))
+            }
+            .frame(width: size, height: size)
+            .overlay(Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
         }
     }
 }
@@ -55,6 +93,16 @@ struct ChatsView: View {
     @Environment(\.horizontalSizeClass) private var hSize
     @State private var path: [String] = []
     @State private var selectedID: String?
+    @State private var search = ""
+
+    private var filteredChats: [Chat] {
+        let q = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return store.chats }
+        return store.chats.filter {
+            $0.title.localizedCaseInsensitiveContains(q) ||
+            ($0.messages.last?.content.localizedCaseInsensitiveContains(q) ?? false)
+        }
+    }
 
     var body: some View {
         if hSize == .regular {
@@ -64,69 +112,168 @@ struct ChatsView: View {
         }
     }
 
-    // Compact width (portrait iPhone, Duo outer display): one column, push navigation.
     private var stackedChats: some View {
         NavigationStack(path: $path) {
-            List {
-                ForEach(store.chats) { chat in
-                    NavigationLink(value: chat.id) { chatRow(chat) }
-                }
-                .onDelete { indexes in
-                    for i in indexes { store.deleteChat(store.chats[i].id) }
+            Group {
+                if store.chats.isEmpty {
+                    emptyChatsView {
+                        path.append(store.newChat())
+                    }
+                } else {
+                    List {
+                        ForEach(filteredChats) { chat in
+                            NavigationLink(value: chat.id) {
+                                chatRow(chat)
+                            }
+                            .listRowBackground(Color.white.opacity(0.04))
+                        }
+                        .onDelete { indexes in
+                            let targets = indexes.map { filteredChats[$0].id }
+                            for id in targets { store.deleteChat(id) }
+                        }
+                    }
+                    .listStyle(.insetGrouped)
+                    .scrollContentBackground(.hidden)
                 }
             }
+            .background { AmbientBackdrop(preset: store.settings.backgroundPreset) }
+            .searchable(text: $search, prompt: "Search chats")
             .navigationTitle("Chats")
             .navigationDestination(for: String.self) { id in ChatView(chatID: id) }
             .toolbar {
-                Button {
-                    path.append(store.newChat())
-                } label: { Label("New chat", systemImage: "square.and.pencil") }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        path.append(store.newChat())
+                    } label: {
+                        Image(systemName: "square.and.pencil")
+                            .fontWeight(.medium)
+                    }
+                    .accessibilityLabel("New chat")
+                }
             }
         }
     }
 
-    // Regular width (Duo inner display): the chat list sits beside the open chat.
     private var splitChats: some View {
         NavigationSplitView {
-            List(selection: $selectedID) {
-                ForEach(store.chats) { chat in
-                    chatRow(chat).tag(chat.id)
-                }
-                .onDelete { indexes in
-                    for i in indexes { store.deleteChat(store.chats[i].id) }
-                    if let id = selectedID, store.chat(byID: id) == nil { selectedID = store.chats.first?.id }
+            Group {
+                if store.chats.isEmpty {
+                    ContentUnavailableView(
+                        "No Chats",
+                        systemImage: "bubble.left.and.bubble.right",
+                        description: Text("Tap the compose button to start a conversation.")
+                    )
+                } else {
+                    List(selection: $selectedID) {
+                        ForEach(filteredChats) { chat in
+                            chatRow(chat)
+                                .tag(chat.id)
+                                .listRowBackground(
+                                    RoundedRectangle(cornerRadius: 12)
+                                        .fill(selectedID == chat.id ? Color.purple.opacity(0.24) : Color.clear)
+                                        .padding(.horizontal, 4)
+                                )
+                        }
+                        .onDelete { indexes in
+                            let targets = indexes.map { filteredChats[$0].id }
+                            for id in targets { store.deleteChat(id) }
+                            if let id = selectedID, store.chat(byID: id) == nil {
+                                selectedID = store.chats.first?.id
+                            }
+                        }
+                    }
+                    .listStyle(.sidebar)
+                    .scrollContentBackground(.hidden)
                 }
             }
+            .background { AmbientBackdrop(preset: store.settings.backgroundPreset) }
+            .searchable(text: $search, prompt: "Search chats")
             .navigationTitle("Chats")
+            .navigationSplitViewColumnWidth(min: 280, ideal: 310, max: 350)
             .toolbar {
-                Button {
-                    selectedID = store.newChat()
-                } label: { Label("New chat", systemImage: "square.and.pencil") }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        selectedID = store.newChat()
+                    } label: {
+                        Image(systemName: "square.and.pencil")
+                    }
+                    .accessibilityLabel("New chat")
+                }
             }
         } detail: {
             if let id = selectedID, store.chat(byID: id) != nil {
                 ChatView(chatID: id)
             } else {
-                ContentUnavailableView("No chat selected",
-                                       systemImage: "bubble.left.and.bubble.right",
-                                       description: Text("Pick a chat from the list, or start a new one."))
+                emptyChatsView {
+                    selectedID = store.newChat()
+                }
+                .background { AmbientBackdrop(preset: store.settings.backgroundPreset) }
             }
         }
+        .navigationSplitViewStyle(.balanced)
         .onAppear {
             if selectedID == nil { selectedID = store.chats.first?.id }
         }
     }
 
+    private func emptyChatsView(onNew: @escaping () -> Void) -> some View {
+        VStack(spacing: 16) {
+            Image(systemName: "bubble.left.and.text.bubble.right")
+                .font(.system(size: 46, weight: .light))
+                .foregroundStyle(.secondary)
+            Text("Start a conversation")
+                .font(.title3.weight(.semibold))
+            Text("Chat privately on-device or switch to your online model anytime.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 300)
+            Button(action: onNew) {
+                Label("New Chat", systemImage: "plus")
+                    .fontWeight(.semibold)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+            }
+            .buttonStyle(.borderedProminent)
+            .clipShape(Capsule())
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     private func chatRow(_ chat: Chat) -> some View {
-        HStack(spacing: 10) {
-            PersonaBadge(persona: store.persona(byID: chat.characterID))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(chat.title).lineLimit(1)
-                Text(chat.messages.last?.content ?? "")
+        HStack(spacing: 12) {
+            PersonaBadge(persona: store.persona(byID: chat.characterID), size: 42)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(chat.title)
+                        .font(.body.weight(.medium))
+                        .lineLimit(1)
+                    Spacer()
+                    Text(RelativeTime.string(from: chat.updated))
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+                Text(chat.messages.last?.content.isEmpty == false ? (chat.messages.last?.content ?? "") : "No messages yet")
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .font(.footnote)
+                    .font(.subheadline)
             }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+private enum RelativeTime {
+    static func string(from timestamp: Double) -> String {
+        let date = Date(timeIntervalSince1970: timestamp)
+        let cal = Calendar.current
+        if cal.isDateInToday(date) {
+            return date.formatted(date: .omitted, time: .shortened)
+        } else if cal.isDateInYesterday(date) {
+            return "Yesterday"
+        } else {
+            return date.formatted(.dateTime.month(.abbreviated).day())
         }
     }
 }
@@ -135,6 +282,7 @@ struct ChatView: View {
     @EnvironmentObject var store: ChatStore
     let chatID: String
     @State private var draft = ""
+    @FocusState private var composerFocused: Bool
 
     private var chat: Chat? { store.chat(byID: chatID) }
     private var persona: Persona? {
@@ -142,98 +290,243 @@ struct ChatView: View {
         return store.persona(byID: chat.characterID)
     }
     private var assistantAvatar: UIImage? {
-        guard let file = persona?.avatar else { return nil }
-        return UIImage(contentsOfFile: ChatStore.resolveImageDir().appendingPathComponent(file).path)
+        ImageCache.shared.image(named: persona?.avatar)
+    }
+    private var isGeneratingThisChat: Bool {
+        store.streamingChatID == chatID && (store.streaming || store.loadingModel)
+    }
+    private var isDrawingThisChat: Bool {
+        store.imageChatID == chatID && store.drawingImage
+    }
+    private var routeLabel: String {
+        store.decideRoute() == .offline ? "On-device" : "Online"
     }
 
     var body: some View {
         GeometryReader { geo in
+            let readableWidth = min(geo.size.width, 720)
+            let bubbleMax = min(readableWidth * 0.80, 520)
+
             VStack(spacing: 0) {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 10) {
+                        LazyVStack(alignment: .leading, spacing: 14) {
+                            if let chat, chat.messages.isEmpty, !isGeneratingThisChat, !isDrawingThisChat {
+                                chatStarterCard(persona: persona)
+                                    .padding(.top, 28)
+                            }
                             if let chat {
                                 ForEach(chat.messages) { m in
-                                    Bubble(m: m,
-                                           maxWidth: min(geo.size.width * 0.84, 520),
-                                           avatar: m.role == "user" ? nil : assistantAvatar)
+                                    Bubble(
+                                        m: m,
+                                        maxWidth: bubbleMax,
+                                        avatar: m.role == "user" ? nil : assistantAvatar
+                                    )
                                 }
                             }
-                            if store.imageChatID == chatID && store.drawingImage {
-                                Bubble(m: ChatMessage(id: "drawing", role: "assistant",
-                                                      content: store.imageProgressText.isEmpty ? "Drawing\u{2026}" : store.imageProgressText),
-                                       maxWidth: min(geo.size.width * 0.84, 520),
-                                       avatar: assistantAvatar)
-                                    .id("stream-bubble")
+                            if isDrawingThisChat {
+                                StatusBubble(
+                                    text: store.imageProgressText.isEmpty ? "Drawing scene\u{2026}" : store.imageProgressText,
+                                    icon: "wand.and.stars",
+                                    avatar: assistantAvatar
+                                )
+                                .id("stream-bubble")
                             }
-                            if store.streamingChatID == chatID && (store.streaming || store.loadingModel) {
-                                Bubble(m: ChatMessage(id: "stream", role: "assistant",
-                                                      content: store.loadingModel ? "Loading the model\u{2026}" :
-                                                        (store.streamingText.isEmpty ? "\u{2026}" : store.streamingText)),
-                                       maxWidth: min(geo.size.width * 0.84, 520),
-                                       avatar: assistantAvatar)
+                            if isGeneratingThisChat {
+                                if store.loadingModel {
+                                    StatusBubble(
+                                        text: "Loading model\u{2026}",
+                                        icon: "cpu",
+                                        avatar: assistantAvatar
+                                    )
                                     .id("stream-bubble")
+                                } else {
+                                    Bubble(
+                                        m: ChatMessage(
+                                            id: "stream",
+                                            role: "assistant",
+                                            content: store.streamingText.isEmpty ? "\u{2022} \u{2022} \u{2022}" : store.streamingText
+                                        ),
+                                        maxWidth: bubbleMax,
+                                        avatar: assistantAvatar
+                                    )
+                                    .id("stream-bubble")
+                                }
                             }
-                            Color.clear.frame(height: 1).id("bottom-anchor")
+                            Color.clear.frame(height: 8).id("bottom-anchor")
                         }
-                        .padding(.horizontal)
-                        .padding(.vertical, 8)
+                        .frame(maxWidth: readableWidth)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity)
                     }
                     .defaultScrollAnchor(.bottom)
                     .scrollDismissesKeyboard(.interactively)
-                    .onChange(of: store.streamingText) { _ in
+                    .onChange(of: store.streamingText) {
                         proxy.scrollTo("stream-bubble", anchor: .bottom)
                     }
-                    .onChange(of: store.imageProgressText) { _ in
+                    .onChange(of: store.imageProgressText) {
                         proxy.scrollTo("stream-bubble", anchor: .bottom)
                     }
-                    .onChange(of: chat?.messages.count ?? 0) { _ in
-                        proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                    .onChange(of: chat?.messages.count ?? 0) {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                        }
                     }
                 }
-                HStack(alignment: .bottom, spacing: 8) {
-                    TextField("Message", text: $draft, axis: .vertical)
-                        .lineLimit(1...5)
-                        .padding(10)
-                        .background(Color(.secondarySystemBackground))
-                        .cornerRadius(18)
-                    if store.streaming && store.streamingChatID == chatID {
-                        Button { store.stopGenerating() } label: {
-                            Image(systemName: "stop.circle.fill").font(.title2)
-                        }
-                    } else {
-                        Button {
-                            store.sendImage(chatID: chatID)
-                        } label: {
-                            Image(systemName: "wand.and.stars").font(.title3)
-                        }
-                        .disabled(store.drawingImage || store.streaming)
-                        .accessibilityLabel("Draw a scene image")
-                        Button {
-                            let t = draft
-                            draft = ""
-                            store.send(text: t, chatID: chatID)
-                        } label: {
-                            Image(systemName: "arrow.up.circle.fill").font(.title2)
-                        }
-                        .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
-                }
-                .padding(8)
+
+                composerBar
+                    .frame(maxWidth: readableWidth)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+                    .padding(.top, 6)
             }
-            .background {
-                store.settings.backgroundPreset.gradient.ignoresSafeArea()
-            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { AmbientBackdrop(preset: store.settings.backgroundPreset) }
         }
         .navigationTitle(chat?.title ?? "Chat")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Text(routeLabel)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(store.decideRoute() == .offline ? .green : .purple)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
+            }
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
-                Button("Done") {
-                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                Button("Done") { composerFocused = false }
+            }
+        }
+    }
+
+    private var composerBar: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            Button {
+                store.sendImage(chatID: chatID)
+            } label: {
+                Image(systemName: "wand.and.stars")
+                    .font(.system(size: 16, weight: .medium))
+                    .frame(width: 34, height: 34)
+                    .background(Color.white.opacity(0.08), in: Circle())
+            }
+            .disabled(store.drawingImage || store.streaming)
+            .accessibilityLabel("Draw scene image")
+
+            TextField("Message", text: $draft, axis: .vertical)
+                .focused($composerFocused)
+                .lineLimit(1...5)
+                .padding(.vertical, 7)
+                .padding(.horizontal, 4)
+
+            if isGeneratingThisChat {
+                Button {
+                    store.stopGenerating()
+                } label: {
+                    Image(systemName: "stop.fill")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(Color.red.opacity(0.85), in: Circle())
+                }
+                .accessibilityLabel("Stop generating")
+            } else {
+                let canSend = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                Button {
+                    let t = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    draft = ""
+                    store.send(text: t, chatID: chatID)
+                } label: {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(canSend ? .white : .secondary)
+                        .frame(width: 34, height: 34)
+                        .background(canSend ? Color.purple : Color.white.opacity(0.08), in: Circle())
+                }
+                .disabled(!canSend)
+                .accessibilityLabel("Send message")
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+        )
+    }
+
+    private func chatStarterCard(persona: Persona?) -> some View {
+        VStack(spacing: 12) {
+            PersonaBadge(persona: persona, size: 64)
+            Text(persona?.name ?? "Pocket Chat")
+                .font(.title3.weight(.semibold))
+            Text(persona?.about.isEmpty == false ? (persona?.about ?? "") : "Ask anything, brainstorm ideas, or tap the wand to illustrate the scene.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 320)
+            if persona == nil {
+                HStack(spacing: 8) {
+                    suggestionChip("Summarize my day")
+                    suggestionChip("Write a short story")
                 }
             }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 24)
+    }
+
+    private func suggestionChip(_ text: String) -> some View {
+        Button {
+            store.send(text: text, chatID: chatID)
+        } label: {
+            Text(text)
+                .font(.caption.weight(.medium))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct StatusBubble: View {
+    let text: String
+    let icon: String
+    var avatar: UIImage? = nil
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            if let avatar {
+                Image(uiImage: avatar)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 28, height: 28)
+                    .clipShape(Circle())
+            }
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Image(systemName: icon)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(text)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.6)
+            )
+            Spacer(minLength: 24)
         }
     }
 }
@@ -242,36 +535,79 @@ struct Bubble: View {
     let m: ChatMessage
     var maxWidth: CGFloat
     var avatar: UIImage? = nil
+
+    private var isUser: Bool { m.role == "user" }
+    private var shape: UnevenRoundedRectangle {
+        UnevenRoundedRectangle(
+            cornerRadii: .init(
+                topLeading: 20,
+                bottomLeading: isUser ? 20 : 6,
+                bottomTrailing: isUser ? 6 : 20,
+                topTrailing: 20
+            ),
+            style: .continuous
+        )
+    }
+
     var body: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            if m.role == "user" { Spacer(minLength: 12) }
-            if m.role != "user", let avatar {
+            if isUser { Spacer(minLength: 28) }
+            if !isUser, let avatar {
                 Image(uiImage: avatar)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: 30, height: 30)
+                    .frame(width: 28, height: 28)
                     .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.8))
             }
-            VStack(alignment: .leading, spacing: 6) {
-                if let name = m.image,
-                   let ui = UIImage(contentsOfFile: ChatStore.resolveImageDir().appendingPathComponent(name).path) {
+            VStack(alignment: .leading, spacing: 8) {
+                if let name = m.image, let ui = ImageCache.shared.image(named: name) {
                     Image(uiImage: ui)
                         .resizable()
                         .scaledToFit()
-                        .frame(maxWidth: maxWidth)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .frame(maxWidth: maxWidth - 12)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 if !m.content.isEmpty {
                     Text(m.content)
                         .font(m.image != nil ? .caption : .body)
+                        .foregroundStyle(isUser ? Color.white : (m.image != nil ? Color.secondary : Color.primary))
+                        .lineSpacing(2)
                 }
             }
-            .padding(12)
-            .background(m.role == "user" ? Color.purple.opacity(0.45) : Color(.secondarySystemBackground))
-            .cornerRadius(16)
-            .frame(maxWidth: maxWidth, alignment: m.role == "user" ? .trailing : .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background {
+                if isUser {
+                    shape.fill(
+                        LinearGradient(
+                            colors: [Color.purple.opacity(0.85), Color.indigo.opacity(0.75)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                } else {
+                    shape.fill(.ultraThinMaterial)
+                }
+            }
+            .overlay(
+                shape.strokeBorder(
+                    isUser ? Color.white.opacity(0.18) : Color.white.opacity(0.10),
+                    lineWidth: 0.7
+                )
+            )
+            .frame(maxWidth: maxWidth, alignment: isUser ? .trailing : .leading)
             .textSelection(.enabled)
-            if m.role != "user" { Spacer(minLength: 12) }
+            .contextMenu {
+                if !m.content.isEmpty {
+                    Button {
+                        UIPasteboard.general.string = m.content
+                    } label: {
+                        Label("Copy text", systemImage: "doc.on.doc")
+                    }
+                }
+            }
+            if !isUser { Spacer(minLength: 28) }
         }
     }
 }
@@ -289,6 +625,7 @@ enum CharacterSheet: Identifiable {
 
 struct CharactersView: View {
     @EnvironmentObject var store: ChatStore
+    @Environment(\.horizontalSizeClass) private var hSize
     @State private var sheet: CharacterSheet?
     @State private var path: [String] = []
 
@@ -296,9 +633,20 @@ struct CharactersView: View {
         NavigationStack(path: $path) {
             Group {
                 if store.personas.isEmpty {
-                    ContentUnavailableView("No characters yet",
-                                           systemImage: "person.crop.circle.badge.plus",
-                                           description: Text("Create one, give it a personality, and every chat with them stays in character."))
+                    ContentUnavailableView(
+                        "No Characters Yet",
+                        systemImage: "person.crop.circle.badge.plus",
+                        description: Text("Create a persona with its own look, personality, and greeting.")
+                    )
+                } else if hSize == .regular {
+                    ScrollView {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 14)], spacing: 14) {
+                            ForEach(store.personas) { p in
+                                characterCard(p)
+                            }
+                        }
+                        .padding()
+                    }
                 } else {
                     List {
                         ForEach(store.personas) { p in
@@ -306,15 +654,18 @@ struct CharactersView: View {
                                 path.append(store.newChat(for: p))
                             } label: {
                                 HStack(spacing: 12) {
-                                    PersonaBadge(persona: p, size: 40)
+                                    PersonaBadge(persona: p, size: 44)
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(p.name).font(.headline).foregroundStyle(.primary)
                                         if !p.personality.isEmpty {
                                             Text(p.personality).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                                         }
                                     }
+                                    Spacer()
+                                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                                 }
                             }
+                            .listRowBackground(Color.white.opacity(0.04))
                             .swipeActions(edge: .trailing) {
                                 Button {
                                     sheet = .edit(p)
@@ -324,8 +675,11 @@ struct CharactersView: View {
                         }
                         .onDelete { store.deletePersona(at: $0) }
                     }
+                    .listStyle(.insetGrouped)
+                    .scrollContentBackground(.hidden)
                 }
             }
+            .background { AmbientBackdrop(preset: store.settings.backgroundPreset) }
             .navigationTitle("Characters")
             .navigationDestination(for: String.self) { id in ChatView(chatID: id) }
             .toolbar {
@@ -337,6 +691,34 @@ struct CharactersView: View {
                 case .edit(let p): CharacterEditor(character: p)
                 }
             }
+        }
+    }
+
+    private func characterCard(_ p: Persona) -> some View {
+        Button {
+            path.append(store.newChat(for: p))
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 12) {
+                    PersonaBadge(persona: p, size: 48)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(p.name).font(.headline).foregroundStyle(.primary)
+                        Text(p.personality.isEmpty ? "Custom persona" : p.personality)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    Spacer()
+                }
+            }
+            .padding(14)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 0.7))
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button { sheet = .edit(p) } label: { Label("Edit", systemImage: "pencil") }
+            Button(role: .destructive) { store.deletePersona(p.id) } label: { Label("Delete", systemImage: "trash") }
         }
     }
 }
@@ -397,8 +779,8 @@ struct CharacterEditor: View {
                     TextEditor(text: $greeting).frame(minHeight: 70)
                 }
             }
-            .onChange(of: avatarItem) { item in
-                guard let item else { return }
+            .onChange(of: avatarItem) {
+                guard let item = avatarItem else { return }
                 Task {
                     if let data = try? await item.loadTransferable(type: Data.self),
                        let img = UIImage(data: data) {
@@ -409,15 +791,11 @@ struct CharacterEditor: View {
             .navigationTitle(original == nil ? "New character" : "Edit character")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save() }
                         .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
-            }
-            .toolbar {
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
                     Button("Done") {
@@ -430,7 +808,7 @@ struct CharacterEditor: View {
 
     @ViewBuilder
     private var avatarPreview: some View {
-        if let img = newAvatar ?? loadedAvatar {
+        if let img = newAvatar ?? ImageCache.shared.image(named: original?.avatar) {
             Image(uiImage: img)
                 .resizable()
                 .scaledToFill()
@@ -445,11 +823,6 @@ struct CharacterEditor: View {
         }
     }
 
-    private var loadedAvatar: UIImage? {
-        guard let file = original?.avatar else { return nil }
-        return UIImage(contentsOfFile: ChatStore.resolveImageDir().appendingPathComponent(file).path)
-    }
-
     private func save() {
         var p = original ?? Persona(name: "")
         p.name = name.trimmingCharacters(in: .whitespaces)
@@ -460,6 +833,7 @@ struct CharacterEditor: View {
         p.greeting = greeting
         if removeAvatar {
             if let old = p.avatar {
+                ImageCache.shared.remove(named: old)
                 try? FileManager.default.removeItem(at: ChatStore.resolveImageDir().appendingPathComponent(old))
             }
             p.avatar = nil
@@ -470,6 +844,7 @@ struct CharacterEditor: View {
             let file = "avatar-\(p.id).jpg"
             if let data = img.downscaled(maxSide: 512).jpegData(compressionQuality: 0.85) {
                 try? data.write(to: dir.appendingPathComponent(file), options: .atomic)
+                ImageCache.shared.remove(named: file)
                 p.avatar = file
             }
         }
@@ -489,22 +864,27 @@ struct ModelsView: View {
     var body: some View {
         NavigationStack {
             List {
-                ForEach(MODEL_CATALOG) { entry in row(entry) }
+                Section("Chat models") {
+                    ForEach(MODEL_CATALOG) { entry in row(entry) }
+                }
                 Section {
-                    Text("Models download once from Hugging Face. With an iCloud folder linked they are kept there, so iOS can free phone space and re-download on demand. Smaller is faster and lighter on battery.")
+                    Text("Models download once from Hugging Face. With an iCloud folder linked they are kept there so iOS can manage storage.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
                 Section("Image model") {
                     ForEach(IMAGE_MODEL_CATALOG) { entry in imageRow(entry) }
-                    Text("This is the on-device drawing engine. When it is not loaded, the wand button in a chat uses the free online engine instead.")
+                    Text("On-device Core ML drawing engine. When not loaded, the wand uses your online image engine.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
             }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background { AmbientBackdrop(preset: store.settings.backgroundPreset) }
             .navigationTitle("Models")
             .onAppear { activeFile = store.settings.loadedModelFile }
-            .onChange(of: store.settings.loadedModelFile) { activeFile = $0 }
+            .onChange(of: store.settings.loadedModelFile) { activeFile = store.settings.loadedModelFile }
         }
     }
 
@@ -516,11 +896,13 @@ struct ModelsView: View {
         let inICloud = fm.fileExists(atPath: iCloudURL.path)
         let available = inICloud || fm.fileExists(atPath: docsURL.path)
         let path = inICloud ? iCloudURL.path : docsURL.path
-        HStack {
-            VStack(alignment: .leading, spacing: 3) {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(e.label).font(.headline)
                 Text(e.note).font(.footnote).foregroundStyle(.secondary)
-                Text(String(format: "%.1f GB", e.sizeGB)).font(.caption).foregroundStyle(.secondary)
+                Text(String(format: "%.1f GB · %@", e.sizeGB, e.template.uppercased()))
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.tertiary)
                 if let p = dl.progress[e.id] { ProgressView(value: p) }
                 if let msg = dl.finished[e.id], msg.hasPrefix("error") {
                     Text(msg).font(.caption).foregroundStyle(.red)
@@ -533,36 +915,43 @@ struct ModelsView: View {
                 if busy || store.loadingModel {
                     ProgressView()
                 } else {
-                    Text("Loaded ✓").font(.callout).foregroundStyle(.green)
+                    Label("Loaded", systemImage: "checkmark.circle.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.green)
                 }
             } else if available {
                 Button("Load") { load(e, at: path) }
                     .buttonStyle(.bordered)
+                    .controlSize(.small)
             } else {
                 Button("Download") {
+                    dl.finished[e.id] = nil
                     dl.start(e, to: iCloudURL)
                 }
                 .buttonStyle(.borderedProminent)
+                .controlSize(.small)
             }
         }
+        .padding(.vertical, 3)
+        .listRowBackground(Color.white.opacity(0.04))
     }
 
     @ViewBuilder
     private func imageRow(_ e: ImageModelEntry) -> some View {
         let folder = store.imageModelFolder()
         let fm = FileManager.default
-        // "Load" only when the download is actually complete (tokenizer files included);
-        // otherwise show Download, which resumes and keeps what is already there.
         let downloaded = fm.fileExists(atPath: folder.appendingPathComponent("TextEncoder.mlmodelc").path)
             && fm.fileExists(atPath: folder.appendingPathComponent("merges.txt").path)
             && fm.fileExists(atPath: folder.appendingPathComponent("vocab.json").path)
             && (fm.fileExists(atPath: folder.appendingPathComponent("Unet.mlmodelc").path)
                 || fm.fileExists(atPath: folder.appendingPathComponent("UnetChunk1.mlmodelc").path))
-        HStack {
-            VStack(alignment: .leading, spacing: 3) {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(e.label).font(.headline)
                 Text(e.note).font(.footnote).foregroundStyle(.secondary)
-                Text(String(format: "%.1f GB", e.sizeGB)).font(.caption).foregroundStyle(.secondary)
+                Text(String(format: "%.1f GB · Core ML", e.sizeGB))
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.tertiary)
                 if let p = imageDL.progress { ProgressView(value: p) }
                 if let err = imageDL.error {
                     Text(err).font(.caption).foregroundStyle(.red)
@@ -572,7 +961,9 @@ struct ModelsView: View {
             if imageDL.progress != nil {
                 Text("\(Int((imageDL.progress ?? 0) * 100))%").font(.caption.monospacedDigit())
             } else if store.imageGen.loadedFolder == folder.path && !imageBusy {
-                Text("Loaded ✓").font(.callout).foregroundStyle(.green)
+                Label("Loaded", systemImage: "checkmark.circle.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.green)
             } else if imageBusy {
                 ProgressView()
             } else if downloaded {
@@ -593,13 +984,15 @@ struct ModelsView: View {
                     }
                 }
                 .buttonStyle(.bordered)
+                .controlSize(.small)
             } else {
-                Button("Download") {
-                    imageDL.start(entry: e, to: folder)
-                }
-                .buttonStyle(.borderedProminent)
+                Button("Download") { imageDL.start(entry: e, to: folder) }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
             }
         }
+        .padding(.vertical, 3)
+        .listRowBackground(Color.white.opacity(0.04))
     }
 
     private func load(_ e: ModelEntry, at path: String) {
@@ -658,7 +1051,7 @@ struct SettingsView: View {
                         showingFolderPicker = true
                     }
                     if store.iCloudLinked {
-                        Label("Linked. Chats save to that iCloud Drive folder and sync to your other iPhone.", systemImage: "checkmark.icloud")
+                        Label("Linked. Chats save to that iCloud Drive folder and sync across devices.", systemImage: "checkmark.icloud")
                             .font(.footnote)
                     } else {
                         Label("Pick a folder in your iCloud Drive (create one called Pocket Chat first).", systemImage: "icloud")
@@ -682,9 +1075,6 @@ struct SettingsView: View {
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                     SecureField("Images API key", text: $store.settings.imageKey)
-                    Text("The free built-in engine needs no account. A custom base calls any OpenAI-style images endpoint. Tap the wand in a chat and the character draws the current scene.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
                 }
                 Section("Online fallback") {
                     TextField("API base URL", text: $store.settings.onlineBase)
@@ -695,9 +1085,6 @@ struct SettingsView: View {
                         .textInputAutocapitalization(.never)
                     SecureField("API key", text: $store.settings.onlineKey)
                 }
-                Section {
-                    Button("Save settings") { store.saveSettings() }
-                }
                 Section("About") {
                     Text("Chats live on this phone and in your iCloud Drive folder. Nothing leaves the device except messages to the online endpoints you configure.")
                         .font(.footnote)
@@ -707,8 +1094,10 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background { AmbientBackdrop(preset: store.settings.backgroundPreset) }
             .navigationTitle("Settings")
-            .onChange(of: store.settings) { _ in store.saveSettings() }
+            .onChange(of: store.settings) { store.saveSettings() }
             .sheet(isPresented: $showingFolderPicker) {
                 FolderPicker { url in
                     store.syncNote = "Picked folder: \(url.lastPathComponent)"
@@ -721,17 +1110,11 @@ struct SettingsView: View {
     }
 }
 
-// UIKit folder picker: SwiftUI's fileImporter on iOS 27.1 lights up Open but never
-// hands the picked folder back to the app (no dismissal, no callback). This wraps
-// UIDocumentPickerViewController directly and implements BOTH delegate callbacks
-// (singular and plural) so the commit always lands, and reports cancellation too.
 struct FolderPicker: UIViewControllerRepresentable {
     var onPick: (URL) -> Void
     var onCancel: () -> Void
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(onPick: onPick, onCancel: onCancel)
-    }
+    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick, onCancel: onCancel) }
 
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
@@ -754,22 +1137,18 @@ struct FolderPicker: UIViewControllerRepresentable {
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
             if let u = urls.first { onPick(u) }
         }
-
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentAt url: URL) {
             onPick(url)
         }
-
         func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
             onCancel()
         }
     }
 }
 
-// MARK: Draw tab: standalone image generation with a prompt refiner.
-// Uses the same engines as the chat wand: the on-device Core ML pipeline when loaded,
-// otherwise the free online engine (or a custom OpenAI-style endpoint).
 struct ImagesView: View {
     @EnvironmentObject var store: ChatStore
+    @Environment(\.horizontalSizeClass) private var hSize
     @State private var prompt = ""
     @State private var busy = false
     @State private var refining = false
@@ -780,75 +1159,118 @@ struct ImagesView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if let err = error {
-                        Text(err).font(.footnote).foregroundStyle(.red)
-                    }
-                    if let first = shots.first {
-                        Image(uiImage: first)
-                            .resizable()
-                            .scaledToFit()
-                            .clipShape(RoundedRectangle(cornerRadius: 14))
-                            .frame(maxWidth: .infinity)
-                        HStack {
-                            ShareLink(item: Image(uiImage: first),
-                                      preview: SharePreview("Pocket Chat drawing", image: Image(uiImage: first))) {
-                                Label("Save or share", systemImage: "square.and.arrow.up")
-                            }
-                            .buttonStyle(.bordered)
-                            Spacer()
+                Group {
+                    if hSize == .regular {
+                        HStack(alignment: .top, spacing: 20) {
+                            controlsColumn.frame(maxWidth: 340)
+                            previewColumn.frame(maxWidth: .infinity)
                         }
-                    }
-                    TextField("Describe the picture", text: $prompt, axis: .vertical)
-                        .lineLimit(2...5)
-                        .padding(10)
-                        .background(Color(.secondarySystemBackground))
-                        .cornerRadius(14)
-                    HStack {
-                        Button {
-                            refine()
-                        } label: {
-                            Label("Refine prompt", systemImage: "wand.and.rays")
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(refining || busy || prompt.trimmingCharacters(in: .whitespaces).isEmpty)
-                        Spacer()
-                        Button {
-                            generate()
-                        } label: {
-                            Label("Draw", systemImage: "paintbrush.fill")
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(busy || refining || prompt.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
-                    if refining {
-                        Text("Polishing the prompt\u{2026}").font(.footnote).foregroundStyle(.secondary)
-                    }
-                    if busy {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                            Text(status.isEmpty ? "Drawing\u{2026}" : status)
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }
-                    }
-                    if shots.count > 1 {
-                        Text("This session").font(.footnote).foregroundStyle(.secondary)
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 10) {
-                                ForEach(shots.indices, id: \.self) { i in
-                                    Image(uiImage: shots[i])
-                                        .resizable()
-                                        .scaledToFill()
-                                        .frame(width: 110, height: 110)
-                                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                                }
-                            }
+                    } else {
+                        VStack(alignment: .leading, spacing: 16) {
+                            previewColumn
+                            controlsColumn
                         }
                     }
                 }
                 .padding()
+                .frame(maxWidth: 920)
+                .frame(maxWidth: .infinity)
             }
+            .background { AmbientBackdrop(preset: store.settings.backgroundPreset) }
             .navigationTitle("Draw")
+        }
+    }
+
+    private var previewColumn: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let first = shots.first {
+                Image(uiImage: first)
+                    .resizable()
+                    .scaledToFit()
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+                    .frame(maxWidth: .infinity)
+                ShareLink(
+                    item: Image(uiImage: first),
+                    preview: SharePreview("Pocket Chat drawing", image: Image(uiImage: first))
+                ) {
+                    Label("Save or share", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.bordered)
+            } else {
+                VStack(spacing: 10) {
+                    Image(systemName: "sparkles.rectangle.stack")
+                        .font(.system(size: 40, weight: .light))
+                        .foregroundStyle(.secondary)
+                    Text("Your artwork appears here")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: 220)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 0.7))
+            }
+
+            if shots.count > 1 {
+                Text("This session").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(shots.indices, id: \.self) { i in
+                            Image(uiImage: shots[i])
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 96, height: 96)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var controlsColumn: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let err = error {
+                Text(err).font(.footnote).foregroundStyle(.red)
+            }
+            TextField("Describe the picture\u{2026}", text: $prompt, axis: .vertical)
+                .lineLimit(3...6)
+                .padding(12)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.7))
+
+            HStack {
+                Button {
+                    refine()
+                } label: {
+                    Label("Refine", systemImage: "wand.and.rays")
+                }
+                .buttonStyle(.bordered)
+                .disabled(refining || busy || prompt.trimmingCharacters(in: .whitespaces).isEmpty)
+
+                Spacer()
+
+                Button {
+                    generate()
+                } label: {
+                    Label("Draw", systemImage: "paintbrush.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(busy || refining || prompt.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+
+            if refining {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Polishing prompt\u{2026}").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            if busy {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(status.isEmpty ? "Drawing\u{2026}" : status).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
         }
     }
 
@@ -897,7 +1319,7 @@ struct ImagesView: View {
             } catch {
                 await MainActor.run {
                     busy = false
-                    error = "Draw failed: \(error.localizedDescription)"
+                    self.error = "Draw failed: \(error.localizedDescription)"
                 }
             }
         }
