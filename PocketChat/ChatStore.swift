@@ -2,6 +2,26 @@ import Foundation
 import SwiftUI
 import Combine
 
+final class ImageCache {
+    static let shared = ImageCache()
+    private let cache = NSCache<NSString, UIImage>()
+    private init() { cache.countLimit = 80 }
+
+    func image(named name: String?) -> UIImage? {
+        guard let name, !name.isEmpty else { return nil }
+        let key = name as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+        let url = ChatStore.resolveImageDir().appendingPathComponent(name)
+        guard let img = UIImage(contentsOfFile: url.path) else { return nil }
+        cache.setObject(img, forKey: key)
+        return img
+    }
+
+    func remove(named name: String) {
+        cache.removeObject(forKey: name as NSString)
+    }
+}
+
 final class CancelFlag: @unchecked Sendable {
     private let lock = NSLock()
     private var value = false
@@ -38,12 +58,11 @@ final class ChatStore: ObservableObject {
     var localFile: URL { documentsURL.appendingPathComponent("chats.json") }
     var personasFile: URL { documentsURL.appendingPathComponent("characters.json") }
 
-    // Where drawn images are saved (and reloaded from on the other phone).
     static func resolveImageDir(fm: FileManager = .default) -> URL {
         var stale = false
         if let data = UserDefaults.standard.data(forKey: "icloud.folder.bookmark"),
            let folder = try? URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) {
-            folder.startAccessingSecurityScopedResource()
+            _ = folder.startAccessingSecurityScopedResource()
             let base = folder.appendingPathComponent("images", isDirectory: true)
             try? fm.createDirectory(at: base, withIntermediateDirectories: true)
             return base
@@ -55,7 +74,6 @@ final class ChatStore: ObservableObject {
 
     func imageStoreDir() -> URL { Self.resolveImageDir() }
 
-    // The Core ML image model folder, same policy as the text models.
     func imageModelFolder() -> URL {
         if let folder = bookmarkFolder() {
             let dir = folder.appendingPathComponent("models/sd15-coreml", isDirectory: true)
@@ -67,8 +85,6 @@ final class ChatStore: ObservableObject {
         return dir
     }
 
-    // Models live in the linked iCloud Drive folder when there is one, so iOS can
-    // free phone space and re-download on demand; Documents is the fallback.
     func modelURL(_ file: String) -> URL {
         if let folder = bookmarkFolder() {
             let dir = folder.appendingPathComponent("models", isDirectory: true)
@@ -97,7 +113,7 @@ final class ChatStore: ObservableObject {
         guard let data = defaults.data(forKey: "icloud.folder.bookmark") else { return nil }
         var stale = false
         guard let url = try? URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) else { return nil }
-        url.startAccessingSecurityScopedResource()
+        _ = url.startAccessingSecurityScopedResource()
         return url
     }
 
@@ -191,6 +207,10 @@ final class ChatStore: ObservableObject {
     }
 
     func deletePersona(_ id: String) {
+        if let old = personas.first(where: { $0.id == id })?.avatar {
+            ImageCache.shared.remove(named: old)
+            try? fm.removeItem(at: imageStoreDir().appendingPathComponent(old))
+        }
         personas.removeAll { $0.id == id }
         persistPersonas()
     }
@@ -244,9 +264,6 @@ final class ChatStore: ObservableObject {
         }
     }
 
-    // MARK: image generation
-    // The image route for the Draw tab and the chat wand alike: on-device when the
-    // Core ML engine is loaded (or offline is forced), otherwise the online engine.
     func decideImageRoute() -> ChatMode {
         switch settings.imageMode {
         case .offline: return .offline
@@ -257,11 +274,6 @@ final class ChatStore: ObservableObject {
         }
     }
 
-    // MARK: prompt refinement for image generation
-    // Turns a rough idea into a prompt an image model understands: subject, setting,
-    // lighting, colour and mood, art style, camera angle. On-device model first, then
-    // the online fallback; with neither, a fixed quality block is appended so the
-    // idea at least carries style and lighting guidance.
     func refinePrompt(_ raw: String) async -> String {
         let idea = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !idea.isEmpty else { return raw }
@@ -298,8 +310,6 @@ final class ChatStore: ObservableObject {
         Task { [weak self] in
             guard let self else { return }
             do {
-                // 1. Turn the chat scene into an image prompt (character and recent
-                //    messages feed the writer so the picture follows the scenario).
                 var promptMsgs: [(String, String)] = [("system", "You are a prompt writer for an image generator. From the conversation and the character, write ONE detailed English image prompt describing the current scene: subject, look, clothing, setting, lighting, mood, art style. The image must match the character and scenario exactly. Reply with the prompt only.")]
                 if let p = self.persona(byID: chat.characterID) {
                     promptMsgs[0].1 += " The character is \(p.name): \(p.about) Personality: \(p.personality)"
@@ -321,12 +331,11 @@ final class ChatStore: ObservableObject {
                 }
                 scenePrompt = scenePrompt
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-                    .trimmingCharacters(in: CharacterSet(charactersIn: "\"") )
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "\""))
                 if scenePrompt.count > 900 { scenePrompt = String(scenePrompt.prefix(900)) }
 
                 await MainActor.run { self.imageProgressText = "Drawing\u{2026}" }
 
-                // 2. Draw it, on-device or through the online engine
                 var image: UIImage
                 if self.decideImageRoute() == .offline {
                     let folder = self.imageModelFolder()
@@ -350,7 +359,6 @@ final class ChatStore: ObservableObject {
                     )
                 }
 
-                // 3. Save the picture and add it to the chat
                 let name = "img-\(Int(Date().timeIntervalSince1970 * 1000)).jpg"
                 let url = self.imageStoreDir().appendingPathComponent(name)
                 try image.jpegData(compressionQuality: 0.9)?.write(to: url, options: .atomic)
@@ -414,6 +422,13 @@ final class ChatStore: ObservableObject {
 
         genTask = Task { [weak self] in
             guard let self else { return }
+            defer {
+                self.loadingModel = false
+                self.streaming = false
+                self.streamingText = ""
+                self.streamingChatID = nil
+                self.genTask = nil
+            }
             var reply = ""
             do {
                 if route == .offline {
@@ -428,8 +443,6 @@ final class ChatStore: ObservableObject {
                         self.loadingModel = false
                     }
                     let temperature = Float(self.settings.temperature)
-                    // Generation runs off the main thread so the UI stays live and
-                    // the reply streams in while the model is still thinking.
                     reply = try await Task.detached(priority: .userInitiated) {
                         try self.llama.complete(
                             messages: msgs, template: template,
@@ -446,7 +459,6 @@ final class ChatStore: ObservableObject {
                     reply = try await self.completeOnline(msgs)
                 }
             } catch is CancellationError {
-                // keep whatever partial reply already arrived
             } catch let e as AppError where e == .aborted {
                 reply = reply.isEmpty ? "(stopped)" : reply
             } catch {
@@ -462,10 +474,6 @@ final class ChatStore: ObservableObject {
                 self.upsert(done)
                 self.persist()
             }
-            self.streaming = false
-            self.streamingText = ""
-            self.streamingChatID = nil
-            self.genTask = nil
         }
     }
 

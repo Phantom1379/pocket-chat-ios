@@ -4,7 +4,6 @@ import CoreGraphics
 import UIKit
 import StableDiffusion
 
-// MARK: - Downloading the Core ML image model, one file at a time from the HF repo tree
 final class ImageModelDownloader: ObservableObject {
     @Published var progress: Double? = nil
     @Published var error: String? = nil
@@ -21,7 +20,6 @@ final class ImageModelDownloader: ObservableObject {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 var files: [(path: String, size: Int)] = []
 
-                // Every compiled model file under the split-einsum folder
                 let treeURL = URL(string: "https://huggingface.co/api/models/\(entry.repo)/tree/main/\(entry.subfolder)?recursive=true")!
                 let (data, _) = try await session.data(from: treeURL)
                 guard let list = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
@@ -34,7 +32,6 @@ final class ImageModelDownloader: ObservableObject {
                     files.append((p, item["size"] as? Int ?? 0))
                 }
 
-                // Tokenizer files live next to the original compiled set
                 let tokURL = URL(string: "https://huggingface.co/api/models/\(entry.repo)/tree/main/\(entry.tokenizerFolder)")!
                 let (tdata, _) = try await session.data(from: tokURL)
                 let tlist = try JSONSerialization.jsonObject(with: tdata) as? [[String: Any]] ?? []
@@ -46,10 +43,6 @@ final class ImageModelDownloader: ObservableObject {
                     }
                 }
 
-                // Fallback: if either tokenizer file is still missing (a rate-limited or
-                // reshaped API reply can come back as an empty list), sweep the whole repo
-                // for them instead of finishing the download without them. Without
-                // vocab.json and merges.txt the pipeline cannot load at all.
                 let hasVocab = files.contains { $0.path.hasSuffix("vocab.json") }
                 let hasMerges = files.contains { $0.path.hasSuffix("merges.txt") }
                 if !hasVocab || !hasMerges {
@@ -117,14 +110,11 @@ final class ImageModelDownloader: ObservableObject {
     }
 }
 
-// MARK: - On-device image generation (Apple ml-stable-diffusion, Metal, no safety filter)
 final class ImageGenService {
     private var pipeline: StableDiffusionPipelineProtocol?
     private(set) var loadedFolder: String?
 
     func load(folder: URL) throws {
-        // Preflight: a partial download shows as "Load" otherwise, and Core ML reports
-        // it as a cryptic missing-file error. Name what is missing instead.
         let fm = FileManager.default
         var missing = ["vocab.json", "merges.txt", "TextEncoder.mlmodelc", "VAEDecoder.mlmodelc"].filter {
             !fm.fileExists(atPath: folder.appendingPathComponent($0).path)
@@ -172,26 +162,29 @@ final class ImageGenService {
     }
 }
 
-// MARK: - Online image generation
 enum OnlineImage {
     static func generate(prompt: String, base: String, model: String, key: String) async throws -> UIImage {
         let trimmed = base.trimmingCharacters(in: .whitespaces)
         if trimmed.isEmpty {
-            // Free keyless route: a plain GET that works from any phone, no account.
-            var comps = URLComponents(string: "https://image.pollinations.ai/prompt/\(prompt.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? prompt)")!
+            let encoded = prompt.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? prompt
+            guard var comps = URLComponents(string: "https://image.pollinations.ai/prompt/\(encoded)") else {
+                throw AppError.onlineFailed
+            }
             comps.queryItems = [
                 URLQueryItem(name: "width", value: "512"),
                 URLQueryItem(name: "height", value: "512"),
                 URLQueryItem(name: "model", value: model.isEmpty ? "flux" : model),
                 URLQueryItem(name: "nologo", value: "true"),
             ]
-            let (data, resp) = try await URLSession.shared.data(from: comps.url!)
+            guard let url = comps.url else { throw AppError.onlineFailed }
+            let (data, resp) = try await URLSession.shared.data(from: url)
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                   let img = UIImage(data: data) else { throw AppError.onlineFailed }
             return img
         }
-        // Any OpenAI-style images endpoint, self-hosted engines included
-        var req = URLRequest(url: URL(string: trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")) + "/images/generations")!)
+        let endpoint = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")) + "/images/generations"
+        guard let url = URL(string: endpoint) else { throw AppError.onlineFailed }
+        var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.timeoutInterval = 180
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -206,11 +199,12 @@ enum OnlineImage {
         let j = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
         if let arr = j["data"] as? [[String: Any]] {
             if let b64 = arr.first?["b64_json"] as? String,
-               let img = UIImage(data: Data(base64Encoded: b64) ?? Data()) {
+               let raw = Data(base64Encoded: b64),
+               let img = UIImage(data: raw) {
                 return img
             }
-            if let u = arr.first?["url"] as? String, let url = URL(string: u) {
-                let (d2, _) = try await URLSession.shared.data(from: url)
+            if let u = arr.first?["url"] as? String, let imgURL = URL(string: u) {
+                let (d2, _) = try await URLSession.shared.data(from: imgURL)
                 if let img = UIImage(data: d2) { return img }
             }
         }
