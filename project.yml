@@ -34,4 +34,10 @@ targets:
         CFBundleDisplayName: Pocket Chat
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        # The folder picker (fileImporter / UIDocumentPickerViewController) only commits a
+        # picked folder to an app that declares it opens documents in place. Without these
+        # keys the Open button shows enabled but never hands the folder over, on every
+        # picker implementation.
+        LSSupportsOpeningDocumentsInPlace: true
+        UISupportsDocumentBrowser: true
         ITSAppUsesNonExemptEncryption: false
