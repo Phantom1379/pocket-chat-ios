@@ -10,6 +10,9 @@ final class ImageModelDownloader: ObservableObject {
     @Published var error: String? = nil
 
     private let session = URLSession.shared
+    // only one image-model download runs at a time, app-wide
+    private static let gate = NSCondition()
+    private static var busy = false
 
     func start(entry: ImageModelEntry, to folder: URL) {
         Task { @MainActor in
@@ -17,6 +20,17 @@ final class ImageModelDownloader: ObservableObject {
             self.error = nil
         }
         Task {
+            // queue behind any download already running
+            Self.gate.lock()
+            while Self.busy { Self.gate.wait() }
+            Self.busy = true
+            Self.gate.unlock()
+            defer {
+                Self.gate.lock()
+                Self.busy = false
+                Self.gate.signal()
+                Self.gate.unlock()
+            }
             do {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 if let zipPath = entry.zipFile {
@@ -235,27 +249,28 @@ final class ImageGenService {
                 NSLocalizedDescriptionKey: "Download incomplete (missing \(missing.joined(separator: ", "))). Tap Download to resume; it keeps what is already there."
             ])
         }
-        let config = MLModelConfiguration()
-        config.computeUnits = .cpuAndGPU
-        let p: StableDiffusionPipelineProtocol
-        if fm.fileExists(atPath: folder.appendingPathComponent("TextEncoder2.mlmodelc").path) {
-            p = try StableDiffusionXLPipeline(
-                resourcesAt: folder,
-                configuration: config,
-                reduceMemory: true
-            )
-        } else {
-            p = try StableDiffusionPipeline(
-                resourcesAt: folder,
-                controlNet: [],
-                configuration: config,
-                disableSafety: true,
-                reduceMemory: true
-            )
+        // free whatever engine is already loaded before building a new one,
+        // then try the compute units in turn (older compiled models can fail
+        // to build their execution plan on one setting and load on another)
+        unload()
+        let isXL = fm.fileExists(atPath: folder.appendingPathComponent("TextEncoder2.mlmodelc").path)
+        var lastError: Error?
+        for units in [MLComputeUnits.cpuAndGPU, .all, .cpuOnly] {
+            do {
+                let config = MLModelConfiguration()
+                config.computeUnits = units
+                let p: StableDiffusionPipelineProtocol = try isXL
+                    ? StableDiffusionXLPipeline(resourcesAt: folder, configuration: config, reduceMemory: true)
+                    : StableDiffusionPipeline(resourcesAt: folder, controlNet: [], configuration: config, disableSafety: true, reduceMemory: true)
+                try p.loadResources()
+                pipeline = p
+                loadedFolder = folder.path
+                return
+            } catch {
+                lastError = error
+            }
         }
-        try p.loadResources()
-        pipeline = p
-        loadedFolder = folder.path
+        throw lastError ?? AppError.loadFailed
     }
 
     func unload() {
