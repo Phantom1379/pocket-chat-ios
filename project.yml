@@ -10,6 +10,9 @@ packages:
   StableDiffusion:
     url: https://github.com/apple/ml-stable-diffusion
     branch: main
+  ZIPFoundation:
+    url: https://github.com/weichsel/ZIPFoundation
+    from: 0.9.19
 targets:
   PocketChat:
     type: application
@@ -19,6 +22,8 @@ targets:
     dependencies:
       - package: StableDiffusion
         product: StableDiffusion
+      - package: ZIPFoundation
+        product: ZIPFoundation
     settings:
       base:
         SWIFT_VERSION: "5.10"
@@ -37,4 +42,4 @@ targets:
         LSSupportsOpeningDocumentsInPlace: true
         UISupportsDocumentBrowser: true
         ITSAppUsesNonExemptEncryption: false
-# CI retrigger 2 after runner capacity cancellations (24 Dec)
+# 25 Dec 09:39: SDXL image engines (Animagine XL 3.1 anime, ProtoVision XL 3D)
