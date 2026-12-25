@@ -269,7 +269,7 @@ final class ImageGenService {
         var config = StableDiffusionPipeline.Configuration(prompt: prompt)
         config.negativePrompt = negative
         config.stepCount = steps
-        config.guidanceScale = guidanceScale
+        config.guidanceScale = Float(guidanceScale)
         config.seed = UInt32.random(in: 0...UInt32.max)
         config.schedulerType = .dpmSolverMultistepScheduler
         config.rngType = .numpyRNG
