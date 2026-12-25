@@ -157,5 +157,58 @@ let IMAGE_MODEL_CATALOG: [ImageModelEntry] = [
     ImageModelEntry(id: "sd15-coreml", repo: "apple/coreml-stable-diffusion-v1-5",
                     subfolder: "split_einsum/compiled", tokenizerFolder: "split_einsum/compiled",
                     sizeGB: 3.9, label: "Stable Diffusion 1.5 · Core ML",
-                    note: "On-device drawing engine. Downloads once, then the wand draws offline.")
+                    note: "Base Apple Core ML drawing engine.")
 ]
+
+enum ImageStyle: String, CaseIterable, Identifiable, Codable {
+    case none, anime, realistic, cinematic, fantasy, cyberpunk, watercolor
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .none: return "Default"
+        case .anime: return "Anime"
+        case .realistic: return "Realistic"
+        case .cinematic: return "Cinematic"
+        case .fantasy: return "Fantasy"
+        case .cyberpunk: return "Cyberpunk"
+        case .watercolor: return "Watercolor"
+        }
+    }
+    var promptSuffix: String {
+        switch self {
+        case .none: return ""
+        case .anime: return ", anime style, vibrant colors, crisp lineart, studio quality illustration"
+        case .realistic: return ", photorealistic, 8k uhd, natural lighting, detailed skin texture, DSLR"
+        case .cinematic: return ", cinematic film still, dramatic lighting, shallow depth of field, color graded"
+        case .fantasy: return ", high fantasy art, epic lighting, intricate armor and magic, painterly"
+        case .cyberpunk: return ", cyberpunk aesthetic, neon lights, rain reflections, futuristic city"
+        case .watercolor: return ", delicate watercolor painting, soft washes, textured paper"
+        }
+    }
+    var negativeSuffix: String {
+        switch self {
+        case .anime: return "photo, realistic, 3d render, blurry"
+        case .realistic: return "anime, cartoon, illustration, drawing, deformed"
+        default: return ""
+        }
+    }
+}
+
+enum ImageAspectRatio: String, CaseIterable, Identifiable, Codable {
+    case square, portrait, landscape
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .square: return "1:1"
+        case .portrait: return "2:3"
+        case .landscape: return "3:2"
+        }
+    }
+    var size: (width: Int, height: Int) {
+        switch self {
+        case .square: return (512, 512)
+        case .portrait: return (512, 768)
+        case .landscape: return (768, 512)
+        }
+    }
+}
