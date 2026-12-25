@@ -455,6 +455,15 @@ struct ChatView: View {
                             proxy.scrollTo("bottom-anchor", anchor: .bottom)
                         }
                     }
+                    .onChange(of: composerFocused) { _, isFocused in
+                        if isFocused {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                                withAnimation(.easeOut(duration: 0.2)) {
+                                    proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                                }
+                            }
+                        }
+                    }
                 }
 
                 composerBar
@@ -1242,58 +1251,106 @@ struct FolderPicker: UIViewControllerRepresentable {
     }
 }
 
-// MARK: - Draw Tab
+// MARK: - Draw Tab (Keyboard dismiss, Delete images, Negative prompt, Aspect Ratio, Styles)
 struct ImagesView: View {
     @EnvironmentObject var store: ChatStore
     @Environment(\.horizontalSizeClass) private var hSize
     @State private var prompt = ""
+    @State private var negativePrompt = "lowres, bad anatomy, blurry, watermark, text"
+    @State private var selectedStyle: ImageStyle = .none
+    @State private var aspectRatio: ImageAspectRatio = .square
+    @State private var showNegative = false
     @State private var busy = false
     @State private var refining = false
     @State private var status = ""
     @State private var error: String?
     @State private var shots: [UIImage] = []
+    @State private var selectedShotIndex: Int = 0
+    @FocusState private var focusedField: Field?
+
+    private enum Field { case prompt, negative }
+
+    private var currentShot: UIImage? {
+        guard !shots.isEmpty else { return nil }
+        let safeIdx = min(max(0, selectedShotIndex), shots.count - 1)
+        return shots[safeIdx]
+    }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                Group {
-                    if hSize == .regular {
-                        HStack(alignment: .top, spacing: 20) {
-                            controlsColumn.frame(maxWidth: 340)
-                            previewColumn.frame(maxWidth: .infinity)
-                        }
-                    } else {
-                        VStack(alignment: .leading, spacing: 16) {
-                            previewColumn
-                            controlsColumn
+            ScrollViewReader { proxy in
+                ScrollView {
+                    Group {
+                        if hSize == .regular {
+                            HStack(alignment: .top, spacing: 20) {
+                                controlsColumn.frame(maxWidth: 360)
+                                previewColumn.frame(maxWidth: .infinity)
+                            }
+                        } else {
+                            VStack(alignment: .leading, spacing: 16) {
+                                previewColumn
+                                controlsColumn
+                            }
                         }
                     }
+                    .padding()
+                    .frame(maxWidth: 940)
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        focusedField = nil
+                    }
                 }
-                .padding()
-                .frame(maxWidth: 920)
-                .frame(maxWidth: .infinity)
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: focusedField) { _, newField in
+                    guard let field = newField else { return }
+                    withAnimation(.easeOut(duration: 0.25)) {
+                        proxy.scrollTo(field, anchor: .center)
+                    }
+                }
             }
             .background { AmbientBackdrop(preset: store.settings.backgroundPreset) }
             .navigationTitle("Draw")
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") {
+                        focusedField = nil
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
         }
     }
 
     private var previewColumn: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let first = shots.first {
-                Image(uiImage: first)
+            if let img = currentShot {
+                Image(uiImage: img)
                     .resizable()
                     .scaledToFit()
                     .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
                     .frame(maxWidth: .infinity)
-                ShareLink(
-                    item: Image(uiImage: first),
-                    preview: SharePreview("Pocket Chat drawing", image: Image(uiImage: first))
-                ) {
-                    Label("Save or share", systemImage: "square.and.arrow.up")
+
+                HStack(spacing: 12) {
+                    ShareLink(
+                        item: Image(uiImage: img),
+                        preview: SharePreview("Pocket Chat drawing", image: Image(uiImage: img))
+                    ) {
+                        Label("Save or share", systemImage: "square.and.arrow.up")
+                    }
+                    .buttonStyle(.bordered)
+
+                    Spacer()
+
+                    Button(role: .destructive) {
+                        deleteShot(at: selectedShotIndex)
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                    .buttonStyle(.bordered)
                 }
-                .buttonStyle(.bordered)
             } else {
                 VStack(spacing: 10) {
                     Image(systemName: "sparkles.rectangle.stack")
@@ -1309,15 +1366,46 @@ struct ImagesView: View {
             }
 
             if shots.count > 1 {
-                Text("This session").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                HStack {
+                    Text("This session (\(shots.count))").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Clear all", role: .destructive) {
+                        shots.removeAll()
+                        selectedShotIndex = 0
+                    }
+                    .font(.caption)
+                }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
                         ForEach(shots.indices, id: \.self) { i in
-                            Image(uiImage: shots[i])
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: 96, height: 96)
-                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            ZStack(alignment: .topTrailing) {
+                                Image(uiImage: shots[i])
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 88, height: 88)
+                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .strokeBorder(
+                                                i == selectedShotIndex ? store.settings.backgroundPreset.accent : Color.white.opacity(0.15),
+                                                lineWidth: i == selectedShotIndex ? 2.5 : 1
+                                            )
+                                    )
+                                    .onTapGesture {
+                                        selectedShotIndex = i
+                                    }
+
+                                Button {
+                                    deleteShot(at: i)
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 18))
+                                        .foregroundStyle(.white, Color.black.opacity(0.65))
+                                }
+                                .offset(x: 4, y: -4)
+                            }
+                            .padding(.top, 4)
+                            .padding(.trailing, 4)
                         }
                     }
                 }
@@ -1326,18 +1414,90 @@ struct ImagesView: View {
     }
 
     private var controlsColumn: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             if let err = error {
                 Text(err).font(.footnote).foregroundStyle(.red)
             }
-            TextField("Describe the scene\u{2026}", text: $prompt, axis: .vertical)
-                .lineLimit(3...6)
-                .padding(12)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75))
 
+            // Prompt input
+            VStack(alignment: .leading, spacing: 6) {
+                Text("PROMPT")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .tracking(0.8)
+                TextField("Describe the scene\u{2026}", text: $prompt, axis: .vertical)
+                    .focused($focusedField, equals: .prompt)
+                    .id(Field.prompt)
+                    .lineLimit(3...6)
+                    .padding(12)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75))
+            }
+
+            // Style chips
+            VStack(alignment: .leading, spacing: 6) {
+                Text("STYLE")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .tracking(0.8)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(ImageStyle.allCases) { style in
+                            Button {
+                                selectedStyle = style
+                            } label: {
+                                Text(style.label)
+                                    .font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .background(
+                                        selectedStyle == style
+                                        ? AnyShapeStyle(store.settings.backgroundPreset.accent.opacity(0.85))
+                                        : AnyShapeStyle(Color.white.opacity(0.08)),
+                                        in: Capsule()
+                                    )
+                                    .foregroundStyle(selectedStyle == style ? .white : .primary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            // Aspect Ratio Picker
+            VStack(alignment: .leading, spacing: 6) {
+                Text("ASPECT RATIO")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .tracking(0.8)
+                Picker("Aspect ratio", selection: $aspectRatio) {
+                    ForEach(ImageAspectRatio.allCases) { r in
+                        Text(r.label).tag(r)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+
+            // Negative Prompt Disclosure
+            DisclosureGroup(isExpanded: $showNegative) {
+                TextField("Things to avoid (e.g. blurry, bad hands)\u{2026}", text: $negativePrompt, axis: .vertical)
+                    .focused($focusedField, equals: .negative)
+                    .id(Field.negative)
+                    .lineLimit(2...4)
+                    .padding(10)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75))
+                    .padding(.top, 4)
+            } label: {
+                Text("Negative prompt")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+
+            // Action Buttons
             HStack {
                 Button {
+                    focusedField = nil
                     refine()
                 } label: {
                     Label("Refine", systemImage: "wand.and.rays")
@@ -1348,6 +1508,7 @@ struct ImagesView: View {
                 Spacer()
 
                 Button {
+                    focusedField = nil
                     generate()
                 } label: {
                     Label("Draw", systemImage: "paintbrush.fill")
@@ -1369,6 +1530,17 @@ struct ImagesView: View {
                 }
             }
         }
+        .padding(.bottom, 16)
+    }
+
+    private func deleteShot(at index: Int) {
+        guard shots.indices.contains(index) else { return }
+        shots.remove(at: index)
+        if shots.isEmpty {
+            selectedShotIndex = 0
+        } else if selectedShotIndex >= shots.count {
+            selectedShotIndex = shots.count - 1
+        }
     }
 
     private func refine() {
@@ -1384,10 +1556,15 @@ struct ImagesView: View {
     }
 
     private func generate() {
-        let p = prompt
+        let fullPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines) + selectedStyle.promptSuffix
+        let combinedNeg = [negativePrompt.trimmingCharacters(in: .whitespacesAndNewlines), selectedStyle.negativeSuffix]
+            .filter { !$0.isEmpty }
+            .joined(separator: ", ")
+        let ratio = aspectRatio
+
         busy = true
         error = nil
-        status = "Drawing\u{2026}"
+        status = "Drawing (\(ratio.label))\u{2026}"
         Task {
             do {
                 var image: UIImage
@@ -1397,12 +1574,12 @@ struct ImagesView: View {
                     _ = try await Task.detached { try store.imageGen.load(folder: folder) }.value
                     await MainActor.run { status = "Drawing\u{2026}" }
                     let cg = try await Task.detached(priority: .userInitiated) {
-                        try await store.imageGen.generate(prompt: p)
+                        try await store.imageGen.generate(prompt: fullPrompt, negative: combinedNeg)
                     }.value
                     image = UIImage(cgImage: cg)
                 } else {
                     image = try await OnlineImage.generate(
-                        prompt: p,
+                        prompt: fullPrompt,
                         base: store.settings.imageBase,
                         model: store.settings.imageModel,
                         key: store.settings.imageKey
@@ -1410,6 +1587,7 @@ struct ImagesView: View {
                 }
                 await MainActor.run {
                     shots.insert(image, at: 0)
+                    selectedShotIndex = 0
                     busy = false
                     status = ""
                 }
